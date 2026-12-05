@@ -130,7 +130,9 @@ async def run_detail(request: Request, id: int):
 # programs
 @app.get("/programs")
 async def programs(request: Request, error: str | None = None, msg: str | None = None):
-    return page(request, "programs.html", programs=db.list_programs(request.app.state.db), error=error, msg=msg)
+    conn = request.app.state.db
+    return page(request, "programs.html", programs=db.list_programs(conn),
+                last=db.latest_download_per_program(conn), error=error, msg=msg)
 
 
 @app.post("/programs")

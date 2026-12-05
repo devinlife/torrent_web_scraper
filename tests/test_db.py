@@ -135,3 +135,18 @@ def test_url_changes_per_site_cap(tmp_path):
     s1 = [r for r in rows if r["site_id"] == 1]
     assert len(s1) == 5 and s1[0]["new_url"] == "https://a7.com" and {r["total"] for r in s1} == {7}
     assert [r["site_id"] for r in rows if r["site_id"] == 2] == [2]
+
+
+def test_latest_download_per_program(tmp_path):
+    conn = db.connect(tmp_path / "app.db")
+    a, b, c = (db.add_program(conn, n, ["any"]) for n in ("a", "b", "c"))
+    for h, pid, at in (("a1", a, "2026-10-18T19:23:00"), ("a2", a, "2026-10-19T08:00:00"),
+                       ("a0", a, "2026-10-01T00:00:00"), ("b1", b, "2026-10-02T00:00:00")):
+        db.add_download(conn, h, pid, h.upper(), h, "s-" + h)
+        conn.execute("UPDATE downloads SET added_at=? WHERE info_hash=?", (at, h))
+    db.add_download(conn, "orphan", c, "E9", "orphan", "s")
+    db.delete_program(conn, c)  # program_id becomes NULL
+    last = db.latest_download_per_program(conn)
+    assert set(last) == {a, b}
+    assert (last[a]["episode"], last[a]["site"], last[a]["added_at"]) == ("A2", "s-a2", "2026-10-19T08:00:00")
+    assert last[b]["info_hash"] == "b1"

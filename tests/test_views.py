@@ -62,3 +62,27 @@ def test_sites_page_url_changes(tmp_path):
     html = templates.get_template("sites.html").render(request=SimpleNamespace(url=SimpleNamespace(path="/sites")), **ctx)
     assert html.count("URL 자동 변경 8건") == 1 and "x6.com → x7.com · 리다이렉트" in html and html.count("→ x") == 5
     assert "자동 변경됨" in html
+
+
+def test_programs_page_last_download(tmp_path):
+    import asyncio
+    from datetime import datetime, timedelta
+    from types import SimpleNamespace
+    from unittest import mock
+
+    from app import db
+    from app.main import programs
+
+    conn = db.connect(tmp_path / "app.db")
+    got, none = db.add_program(conn, "받은 것", ["any"]), db.add_program(conn, "못 받은 것", ["any"])
+    db.add_download(conn, "h1", got, "E12", "제목", "토렌트썸")
+    at = datetime.now() - timedelta(minutes=42)
+    conn.execute("UPDATE downloads SET added_at=?", (at.isoformat(timespec="seconds"),))
+    req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(db=conn)))
+    with mock.patch("app.main.page", lambda req, tpl, **ctx: ctx):
+        ctx = asyncio.run(programs(req))
+    html = templates.get_template("programs.html").render(request=SimpleNamespace(url=SimpleNamespace(path="/programs")), **ctx)
+    row = {name: next(r for r in html.split("<tr")[1:] if f">{name}</td>" in r) for name in ("받은 것", "못 받은 것")}
+    assert "E12 · 토렌트썸 · " in row["받은 것"] and f"{at:%H:%M}</time>" in row["받은 것"] and "42분 전" in row["받은 것"]
+    assert "없음" not in row["받은 것"]
+    assert '<span class="dim">없음</span>' in row["못 받은 것"]
