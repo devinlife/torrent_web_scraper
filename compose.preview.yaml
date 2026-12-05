@@ -1,0 +1,24 @@
+# preview: one isolated stack per worktree for checking a change at a real URL before merge.
+# Docker picks the host port (127.0.0.1 only), data in ./data/preview, every crawl is a dry run, code is baked into the image.
+# Control with ./server.sh preview ...; it sets the project name (-p) and PREVIEW_NAME from the worktree folder.
+services:
+  scraper:
+    build: .
+    ports:
+      - "127.0.0.1::8080"
+    volumes:
+      - ./data/preview:/data
+    env_file:
+      - path: .env
+        required: false # dry-run crawling needs no secrets; the doctor needs the Claude token from .env
+    environment:
+      APP_ENV: preview
+      PREVIEW_NAME: ${PREVIEW_NAME:-}
+    init: true
+    shm_size: 1gb
+    healthcheck: # lets `up --wait` return only once the web UI answers
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=3)"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
