@@ -5,7 +5,7 @@
 ```
 Mac (OrbStack)
 └─ Docker container  ─  FastAPI + uvicorn (process 1개)
-   ├─ Web UI (prod 127.0.0.1:8080, dev 127.0.0.1:8081, 포트는 .env로 변경)
+   ├─ Web UI (prod 127.0.0.1:8080, dev 127.0.0.1:8081, 포트는 .env로 변경. preview는 Docker가 배정)
    ├─ Scheduler (asyncio, 주기는 런타임에 변경 가능)
    ├─ Crawler ── Playwright Chromium (--headless=new, ECH) ──→ 토렌트 사이트 3곳
    ├─ Doctor ─── Claude Agent SDK + 전용 진단 도구
@@ -35,39 +35,59 @@ Pi(Raspbian 10, armv7)에서는 최신 도구를 쓸 수 없다. 그래서 크�
 
 ## 서버 구동
 
-서버는 dev와 prod 두 가지이고, 둘 다 Mac의 Docker에서 돈다. 각각 별도의 compose 프로젝트, 포트, DB를 쓰므로 동시에 띄워도 서로 영향이 없다.
+서버는 dev, prod, preview 세 가지이고, 모두 Mac의 Docker에서 돈다. 각각 별도의 compose 프로젝트, 포트, DB를 쓰므로 동시에 띄워도 서로 영향이 없다. 어느 환경이든 포트는 `127.0.0.1`에만 열린다.
 
-| | dev | prod |
-|---|---|---|
-| 주소 | http://127.0.0.1:8081 (`DEV_PORT`) | http://127.0.0.1:8080 (`PROD_PORT`) |
-| compose 파일 | `compose.dev.yaml` (프로젝트 `torrent_web_scraper-dev`) | `compose.yaml` (프로젝트 `torrent_web_scraper`) |
-| DB | `./data/dev/app.db` | `./data/prod/app.db` |
-| 크롤링 | 모든 실행이 dry-run. Transmission 추가, 다운로드 기록, 사이트 URL 변경, `last_ok_at` 갱신을 하지 않는다 | Transmission에 실제로 추가한다 |
-| 코드 반영 | `./app`을 마운트하고 `uvicorn --reload`로 저장 즉시 재시작 | 이미지에 굽는다. 코드를 바꾸면 `up`으로 재빌드 |
-| 재부팅 | 자동으로 뜨지 않는다 | `restart: unless-stopped`이라 OrbStack이 켜지면 자동으로 뜬다 |
-| 화면 표시 | 상단에 `DEV · dry-run` 배지, 탭 제목에 `[dev]` | 표시 없음 |
+| | dev | prod | preview |
+|---|---|---|---|
+| 용도 | 메인 체크아웃에서 개발 | 실제 다운로드 | 작업(worktree)마다 변경을 실제 URL로 확인 |
+| 주소 | http://127.0.0.1:8081 (`DEV_PORT`) | http://127.0.0.1:8080 (`PROD_PORT`) | `127.0.0.1`의 빈 포트를 Docker가 배정. `url`로 확인 |
+| compose 파일 | `compose.dev.yaml` (프로젝트 `torrent_web_scraper-dev`) | `compose.yaml` (프로젝트 `torrent_web_scraper`) | `compose.preview.yaml` (프로젝트 `tws-preview-<폴더>-<경로 해시>`) |
+| DB | `./data/dev/app.db` | `./data/prod/app.db` | 그 worktree의 `./data/preview/app.db` |
+| 크롤링 | 모든 실행이 dry-run. Transmission 추가, 다운로드 기록, 사이트 URL 변경, `last_ok_at` 갱신을 하지 않는다 | Transmission에 실제로 추가한다 | dev와 같은 dry-run |
+| 코드 반영 | `./app`을 마운트하고 `uvicorn --reload`로 저장 즉시 재시작 | 이미지에 굽는다. 코드를 바꾸면 `up`으로 재빌드 | 이미지에 굽는다. 코드를 바꾸면 `up`으로 재빌드 |
+| 재부팅 | 자동으로 뜨지 않는다 | `restart: unless-stopped`이라 OrbStack이 켜지면 자동으로 뜬다 | 자동으로 뜨지 않는다 |
+| 화면 표시 | 상단에 `DEV` 배지와 dry-run 배너, 탭 제목에 `[dev]` | 표시 없음 | 상단에 `PREVIEW <폴더>` 배지와 dry-run 배너, 탭 제목에 `[preview <폴더>]` |
 
 ### 명령
 
 ```sh
-./server.sh <dev|prod> <command>
+./server.sh <dev|prod|preview> <command>
 ```
 
 | 명령 | 동작 |
 |---|---|
-| `up` | 이미지를 빌드하고 백그라운드로 띄운다 |
-| `down` | 컨테이너를 내린다. DB는 남는다 |
+| `up` | 이미지를 빌드하고 백그라운드로 띄운다. preview는 웹 UI가 응답할 때까지 기다린 뒤 URL을 출력한다 |
+| `down` | 컨테이너를 내린다. DB는 남는다. preview는 이미지도 지운다 |
 | `restart` | 컨테이너를 재시작한다(재빌드 없음) |
 | `reset` | 내리고 DB를 지운 뒤 다시 띄운다. 시드 데이터로 새로 시작한다. prod는 `prod`를 입력해야 진행한다 |
 | `logs` | 로그를 따라 본다 |
 | `ps` | 컨테이너 상태를 본다 |
 | `dry-run` | 크롤링을 한 번 실행하고 로그를 출력한다. Transmission 추가와 URL 변경은 하지 않는다 |
+| `url` | 실제 접속 URL 한 줄만 출력한다. 떠 있지 않으면 0이 아닌 종료 코드로 끝난다 |
+| `list` | preview 전용. 모든 worktree의 preview를 프로젝트, 상태, URL, 폴더와 함께 보여 준다 |
 
 새 DB로 시작하면 첫 크롤링이 바로 돈다. prod를 `reset`하면 다운로드 기록이 사라지므로 게시판 1~N쪽에 남은 회차를 다시 추가하려 한다(이미 Transmission에 있는 토렌트는 `duplicate`로 기록된다).
 
 ### 환경 구분
 
-환경은 `APP_ENV`(`dev` | `prod`) 하나로 정하고, compose 파일이 값을 넣는다. 다른 값이면 앱이 시작하지 않는다. 값이 없으면 `dev`로 본다. 설정이 빠졌을 때 실제 다운로드가 일어나지 않게 하기 위해서다. `app/config.py`가 `APP_ENV`에서 `DRY_RUN`을 정하고, 스케줄러와 `python -m app.scheduler`가 그 값을 따른다. 비밀값은 두 환경이 같은 `.env`를 쓴다.
+환경은 `APP_ENV`(`dev` | `preview` | `prod`) 하나로 정하고, compose 파일이 값을 넣는다. 다른 값이면 앱이 시작하지 않는다. 값이 없으면 `dev`로 본다. 설정이 빠졌을 때 실제 다운로드가 일어나지 않게 하기 위해서다. `app/config.py`가 `APP_ENV`에서 `DRY_RUN`을 정하고, 스케줄러와 `python -m app.scheduler`가 그 값을 따른다. 비밀값은 모든 환경이 같은 `.env`를 쓴다. preview는 `.env`가 없어도 뜬다(dry-run 크롤링에는 비밀값이 필요 없다. Doctor는 Claude 토큰이 없으면 동작하지 않는다).
+
+### preview 환경
+
+작업 브랜치마다 git worktree를 만들어 병렬로 개발할 때, 각 작업의 변경을 머지 전에 실제 URL로 확인하는 단명 환경이다. 이름은 Vercel, Netlify 등의 preview environment에서 따왔다.
+
+```sh
+# worktree 폴더 안에서
+./server.sh preview up            # 빌드하고 웹 UI가 응답하면 URL 출력
+URL=$(./server.sh preview url)    # 테스트에서 쓸 URL 한 줄
+curl -fsS "$URL/"
+./server.sh preview down          # 컨테이너, 네트워크, 이미지를 지운다(./data/preview는 남는다)
+./server.sh preview list          # 어디서든: 떠 있는 preview 전체
+```
+
+- 프로젝트 이름이 worktree 폴더 이름과 경로 해시로 정해지므로 여러 worktree에서 동시에 띄워도 서로를 대체하지 않는다.
+- 호스트 포트는 Docker가 배정한다. `.env`의 `DEV_PORT`, `PROD_PORT`는 쓰지 않는다.
+- 띄운 쪽이 내린다. 남은 것이 있으면 `list`로 찾아 그 폴더에서 `down`한다.
 
 **macOS 로컬 네트워크 권한**: 컨테이너가 LAN의 Pi에 닿으려면 시스템 설정 → 개인정보 보호 및 보안 → 로컬 네트워크에서 OrbStack을 켜고 OrbStack을 재시작해야 한다. 꺼져 있으면 실행 기록에 `transmission FAIL ... timed out`이 남고 상태가 `partial`이 된다. 이때 다운로드는 기록되지 않으므로 다음 실행에서 다시 시도한다.
 
@@ -149,6 +169,8 @@ uv run pytest -q          # 네트워크 없이 fixture로 테스트
 ```
 
 prod에서 `dry-run`을 실행하면 실행 기록이 prod DB에 남으므로 다음 정기 실행 시각이 그만큼 뒤로 밀린다. 크롤링을 확인할 때는 dev를 쓴다.
+
+worktree에서 작업한 변경을 실제 URL로 확인할 때는 그 worktree에서 `./server.sh preview up`을 쓴다([preview 환경](#preview-환경)).
 
 ## 범위 밖
 
