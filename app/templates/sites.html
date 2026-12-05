@@ -16,7 +16,7 @@
 
 <div class="sites">
 {% for s in sites %}{% set r = reports.get(s.id) %}
-{% set stale = s.enabled and APP_ENV != "dev" and (s.last_ok_at or "") < stale_before %}
+{% set stale = s.enabled and not DRY_RUN and (s.last_ok_at or "") < stale_before %}
 {% set busy = r and r.status == "running" %}
 {% set ch = changes.get(s.id, []) %}
 {% call box(s.name, "warn" if stale else "off" if not s.enabled) %}
@@ -26,7 +26,7 @@
     <div><dt>최근 성공</dt><dd>
       {%- if stale %}{{ tag("stale") }} {% endif %}
       {%- if s.last_ok_at %}{{ s.last_ok_at|dt }} <span class="dim">· {{ s.last_ok_at|ago }}</span>
-      {%- elif APP_ENV == "dev" %}<span class="dim">dev는 기록하지 않음</span>
+      {%- elif DRY_RUN %}<span class="dim">dry-run은 기록하지 않음</span>
       {%- else %}<span class="dim">성공 기록 없음</span>{% endif %}</dd></div>
     <div><dt>최근 진단</dt><dd>
       {%- if busy %}{{ tag("running", "진단 중") }} <a href="/doctor/{{ r.id }}">진행 보기</a>

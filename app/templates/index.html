@@ -46,14 +46,14 @@
 <dl class="stats">
   <div><dt>24시간 추가</dt>
     <dd><span class="big">{{ "20+" if n_day >= 20 else n_day }}</span></dd>
-    <dd class="dim">{{ "dev는 기록하지 않음" if APP_ENV == "dev" else "최근 20건 기준" }}</dd></div>
+    <dd class="dim">{{ "dry-run은 기록하지 않음" if DRY_RUN else "최근 20건 기준" }}</dd></div>
   <div><dt>최근 실행</dt>
     {% if n_runs %}<dd><span class="big {{ 'r' if not n_ok else 'y' if n_ok < 0.8 * n_runs }}">{{ n_ok }}/{{ n_runs }}</span> 정상</dd>
     <dd><span class="bar g" style="--n: {{ n_ok }}"></span><span class="bar r" style="--n: {{ n_runs - n_ok }}"></span></dd>
     <dd class="dim">최근 {{ n_runs }}회 · 실패 {{ n_runs - n_ok }}</dd>
     {% else %}<dd><span class="big">-</span></dd><dd class="dim">기록 없음</dd>{% endif %}</div>
   <div><dt><a href="/sites">사이트</a></dt>
-    {% if APP_ENV == "dev" %}<dd><span class="big">{{ n_sites }}</span> 곳 켜짐</dd><dd class="dim">dev는 집계하지 않음</dd>
+    {% if DRY_RUN %}<dd><span class="big">{{ n_sites }}</span> 곳 켜짐</dd><dd class="dim">dry-run은 집계하지 않음</dd>
     {% else %}<dd><span class="big {{ 'r' if n_sites and not n_sites_ok else 'y' if stale_sites }}">{{ n_sites_ok }}/{{ n_sites }}</span> 정상</dd><dd class="dim">켜진 사이트</dd>{% endif %}</div>
   <div><dt><a href="/programs">프로그램</a></dt>
     <dd><span class="big">{{ programs|selectattr("enabled")|list|length }}</span> 켜짐</dd>
@@ -82,6 +82,6 @@
       <td class="cut" title="{{ d.title }}">{{ d.title }}</td><td>{{ d.site }}</td></tr>
     {% endfor %}</tbody>
   </table></div>
-  {% else %}{{ empty("아직 받은 회차가 없습니다", "dev는 다운로드를 기록하지 않습니다." if APP_ENV == "dev" else "새 회차가 올라오면 여기에 나옵니다.") }}{% endif %}
+  {% else %}{{ empty("아직 받은 회차가 없습니다", "dry-run은 다운로드를 기록하지 않습니다." if DRY_RUN else "새 회차가 올라오면 여기에 나옵니다.") }}{% endif %}
 {% endcall %}
 {% endblock %}

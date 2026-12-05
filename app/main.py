@@ -67,9 +67,9 @@ def stale_before(conn) -> str:
 
 
 def stale_sites(conn, sites) -> list:
-    """Enabled sites with no success since stale_before(); none in dev, which never records success."""
+    """Enabled sites with no success since stale_before(); none in a dry run, which never records success."""
     cut = stale_before(conn)
-    return [] if config.APP_ENV == "dev" else [s for s in sites if (s["last_ok_at"] or "") < cut]
+    return [] if config.DRY_RUN else [s for s in sites if (s["last_ok_at"] or "") < cut]
 
 
 def shell(request: Request) -> dict:

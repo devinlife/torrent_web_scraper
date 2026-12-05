@@ -73,7 +73,7 @@ def logmark(text: str | None) -> Markup:
 HERE = Path(__file__).parent
 templates = Jinja2Templates(directory=HERE / "templates")
 CSS_V = int((HERE / "static" / "app.css").stat().st_mtime)  # cache-buster; uvicorn --reload watches *.py only
-templates.env.globals.update(APP_ENV=config.APP_ENV, LABEL=LABEL, TONE=TONE, FLASH=FLASH, CSS_V=CSS_V,
+templates.env.globals.update(DRY_RUN=config.DRY_RUN, ENV_LABEL=config.ENV_LABEL, LABEL=LABEL, TONE=TONE, FLASH=FLASH, CSS_V=CSS_V,
                              RESOLUTIONS=RESOLUTIONS, TM_URL=config.TRANSMISSION_URL,
                              TM_HOST=urlsplit(config.TRANSMISSION_URL).netloc, TM_USER=config.TRANSMISSION_USER)
 templates.env.filters.update(dt=dt, ago=ago, dur=dur, logmark=logmark)
