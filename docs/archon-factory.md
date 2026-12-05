@@ -36,7 +36,7 @@ Archon은 Docker 없이 이 Mac(Mac Studio)에 직접 설치했다. 비밀값은
 | 결정 | 이유 | 근거 |
 |---|---|---|
 | 번들 `sdlc` 팩 | 바이너리에 들어 있어 엔진과 버전이 같이 간다. 따로 설치하거나 맞출 것이 없다 | [SDLC factory](https://archon.diy/getting-started/sdlc-factory/) |
-| Docker가 아닌 네이티브 설치(v0.18.0 고정) | 컨테이너 안의 run은 forge에 닿지 못해 팩 run이 시작에서 거부된다. 스케줄은 macOS launchd로 돌고, 호스트의 Claude·Codex 로그인을 그대로 쓴다 | [Forge](https://archon.diy/reference/forge/#use-the-forge-path-in-the-sdlc-pack) |
+| Docker가 아닌 네이티브 설치(v0.18.0 고정) | 배포 문서가 개인 사용에 권하는 방식이고, 팩 설정 안내가 전제하는 방식이다(스케줄은 `archon trigger schedule install`의 launchd 작업). 공식 이미지에는 스케줄러, `uv`, Python이 없고, Codex 토큰을 시작할 때마다 env에서 다시 써서 호스트 로그인과 갱신 토큰이 엇갈린다 | [Deployment](https://archon.diy/deployment/), [Docker](https://archon.diy/deployment/docker/) |
 | 자격 증명은 `~/.archon/.env` | Archon은 대상 리포의 `.env` 키를 실행에서 빼 버린다. 사용자 범위 파일이 모든 Archon 프로세스에 읽힌다 | [.env File Locations](https://archon.diy/reference/configuration/#env-file-locations) |
 | Codex는 호스트 ChatGPT 로그인 | `ARCHON_CODEX_*` 토큰 복사는 Docker 전용이다. 호스트에서는 `~/.codex` 로그인을 Codex가 직접 읽는다 | [Authenticate Codex](https://archon.diy/getting-started/ai-assistants/#authenticate-codex) |
 | Claude `settingSources: [project]` | 개인 `~/.claude`의 플러그인·훅·스킬이 에이전트 run에 섞이지 않게 한다. 리포의 `.claude/`와 `CLAUDE.md`만 읽는다 | [Claude settingSources](https://archon.diy/reference/configuration/#claude-settingsources) |
