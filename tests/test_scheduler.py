@@ -165,3 +165,20 @@ def test_older_board_pages_are_crawled(tmp_path):
     b = FakeBrowser()
     asyncio.run(run_once(conn, b, dry_run=True))
     assert not [u for u in b.urls if "?page=" in u]
+
+
+def _old_finished_run(conn) -> int:
+    rid = db.create_run(conn)
+    db.finish_run(conn, rid, "ok", 0, 0, "")
+    conn.execute("UPDATE runs SET started=? WHERE id=?",
+                 ((datetime.now() - timedelta(days=31)).isoformat(timespec="seconds"), rid))
+    return rid
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_run_once_prunes_old_runs_unless_dry_run(tmp_path, dry_run):
+    conn = db.connect(tmp_path / "app.db")
+    old = _old_finished_run(conn)
+    rid = asyncio.run(run_once(conn, FakeBrowser(), dry_run=dry_run, add_magnet=lambda m: "added"))
+    assert (db.get_run(conn, old) is None) is not dry_run
+    assert db.get_run(conn, rid)["status"] != "running"

@@ -258,9 +258,16 @@ def add_download(conn, info_hash: str, program_id: int, episode: str | None, tit
 RETENTION_DAYS = 30
 
 
+def _cutoff(days: int) -> str:
+    return (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+
+
 def prune_downloads(conn, days: int = RETENTION_DAYS) -> int:
-    cutoff = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
-    return conn.execute("DELETE FROM downloads WHERE added_at < ?", (cutoff,)).rowcount
+    return conn.execute("DELETE FROM downloads WHERE added_at < ?", (_cutoff(days),)).rowcount
+
+
+def prune_runs(conn, days: int = RETENTION_DAYS) -> int:
+    return conn.execute("DELETE FROM runs WHERE started < ? AND status <> 'running'", (_cutoff(days),)).rowcount
 
 
 def list_downloads(conn, limit: int = 50) -> list[dict]:

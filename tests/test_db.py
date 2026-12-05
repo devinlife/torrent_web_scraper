@@ -115,6 +115,18 @@ def test_prune_downloads(tmp_path):
     assert [d["info_hash"] for d in db.list_downloads(conn)] == ["new"]
 
 
+def test_prune_runs_keeps_running_and_recent(tmp_path):
+    from datetime import datetime, timedelta
+    conn = db.connect(tmp_path / "app.db")
+    ids = {}
+    for key, days, status in (("old", 31, "ok"), ("old_running", 31, "running"), ("new", 29, "error")):
+        ids[key] = db.create_run(conn)
+        conn.execute("UPDATE runs SET started=?, status=? WHERE id=?",
+                     ((datetime.now() - timedelta(days=days)).isoformat(timespec="seconds"), status, ids[key]))
+    assert db.prune_runs(conn) == 1
+    assert {r["id"] for r in db.list_runs(conn)} == {ids["old_running"], ids["new"]}
+
+
 def test_url_changes(tmp_path):
     conn = db.connect(tmp_path / "app.db")
     db.add_url_change(conn, 1, "https://a1.com", "https://a2.com", "domain_probe")
