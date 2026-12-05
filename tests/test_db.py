@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import datetime
 
 import pytest
 
@@ -90,6 +91,8 @@ def test_stale_marking_and_progress(tmp_path):
     assert db.get_doctor_report(conn, did)["progress"].splitlines() == ["one", "two"]
     conn.close()
     conn = db.connect(path)
+    assert db.get_run(conn, rid)["status"] == "running"  # a one-shot's open leaves the service's crawl alone
+    db.recover_interrupted(conn)
     assert db.get_run(conn, rid)["status"] == "error"
     assert db.get_doctor_report(conn, did)["status"] == "error"
     assert db.latest_doctor_report_per_site(conn)[1]["id"] == did
@@ -115,16 +118,25 @@ def test_prune_downloads(tmp_path):
     assert [d["info_hash"] for d in db.list_downloads(conn)] == ["new"]
 
 
-def test_prune_runs_keeps_running_and_recent(tmp_path):
-    from datetime import datetime, timedelta
+def test_prune_runs_by_start_time(tmp_path, monkeypatch):
+    clock = [datetime(2026, 1, 1, 11, 59, 59)]
+    monkeypatch.setattr(db, "datetime", type("Clock", (datetime,), {"now": classmethod(lambda cls: clock[0])}))
     conn = db.connect(tmp_path / "app.db")
-    ids = {}
-    for key, days, status in (("old", 31, "ok"), ("old_running", 31, "running"), ("new", 29, "error")):
-        ids[key] = db.create_run(conn)
-        conn.execute("UPDATE runs SET started=?, status=? WHERE id=?",
-                     ((datetime.now() - timedelta(days=days)).isoformat(timespec="seconds"), status, ids[key]))
-    assert db.prune_runs(conn) == 1
-    assert {r["id"] for r in db.list_runs(conn)} == {ids["old_running"], ids["new"]}
+    expired = []
+    for status in ("ok", "error", "partial"):
+        expired.append(db.create_run(conn))
+        db.finish_run(conn, expired[-1], status, 0, 0, "")
+    running = db.create_run(conn)
+    own = db.create_run(conn)
+    db.finish_run(conn, own, "error", 0, 0, "")  # the caller's own run, already marked finished
+    kept = []
+    for t in (datetime(2026, 1, 1, 12, 0, 0), datetime(2026, 1, 1, 12, 0, 1)):
+        clock[0] = t
+        kept.append(db.create_run(conn))
+        db.finish_run(conn, kept[-1], "ok", 0, 0, "")
+    clock[0] = datetime(2026, 1, 31, 12, 0, 0)
+    assert db.prune_runs(conn, keep=own) == 3
+    assert {r["id"] for r in db.list_runs(conn)} == {running, own, *kept}
 
 
 def test_url_changes(tmp_path):

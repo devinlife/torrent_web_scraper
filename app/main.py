@@ -25,6 +25,7 @@ logging.basicConfig(level=logging.INFO)
 async def lifespan(app: FastAPI):
     logging.info("APP_ENV=%s dry_run=%s db=%s", config.APP_ENV, config.DRY_RUN, config.DB_PATH)
     conn = db.connect(config.DB_PATH)
+    db.recover_interrupted(conn)
     browser = Browser()
     await browser.start()
     sched = Scheduler(conn, browser)

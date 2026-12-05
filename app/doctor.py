@@ -21,7 +21,7 @@ from app.views import go, logmark, templates
 router = APIRouter()
 LOCK = asyncio.Lock()
 NAMES = ("dns_tls_check", "browse", "run_parser", "probe_domains")
-_tasks: set[asyncio.Task] = set()  # ponytail: in-memory only; a restart marks running reports 'error' (db.connect)
+_tasks: set[asyncio.Task] = set()  # ponytail: in-memory only; a restart marks running reports 'error' (db.recover_interrupted)
 
 DOCTOR_PROMPT = """You diagnose why a Korean torrent board site does not work for our crawler. You have exactly four read-only tools.
 

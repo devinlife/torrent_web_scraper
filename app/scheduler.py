@@ -140,7 +140,7 @@ async def run_once(conn, browser, *, add_magnet=transmission.add_magnet, dry_run
     if not dry_run:  # dry-run persists nothing but the run record
         try:
             L(f"pruned {db.prune_downloads(conn)} downloads older than {db.RETENTION_DAYS} days")
-            L(f"pruned {db.prune_runs(conn)} runs older than {db.RETENTION_DAYS} days")
+            L(f"pruned {db.prune_runs(conn, keep=rid)} runs older than {db.RETENTION_DAYS} days")
         except Exception as e:
             L(f"prune FAIL {e!r}")
     L(f"done: matched={matched} added={added} status={status}")

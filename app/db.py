@@ -63,8 +63,16 @@ URL_RE = re.compile(r"^https?://[A-Za-z0-9.-]+(?::\d+)?$")
 BOARD_RE = re.compile(r"^/\S*$")
 
 
+RUN_ACTIVE = "running"  # a crawl in progress; restart recovery ends it, pruning never deletes it
+
+
+def _stamp(t: datetime) -> str:
+    """Stored timestamps compare as text, so every writer and cutoff must encode them alike."""
+    return t.isoformat(timespec="seconds")
+
+
 def now() -> str:
-    return datetime.now().isoformat(timespec="seconds")
+    return _stamp(datetime.now())
 
 
 def connect(path: str | Path) -> sqlite3.Connection:
@@ -83,12 +91,16 @@ def connect(path: str | Path) -> sqlite3.Connection:
     if not conn.execute("SELECT 1 FROM sites LIMIT 1").fetchone():
         conn.executemany("INSERT INTO sites(name, url, boards, enabled) VALUES (?, ?, ?, ?)",
                          [(n, u, json.dumps(b), e) for n, u, b, e in SEED_SITES])
-    # Anything still 'running' was cut off by a restart.
+    return conn
+
+
+def recover_interrupted(conn) -> None:
+    """Mark work a restart cut off. Only the service owns crawls and Doctor, so only its startup may call this:
+    a one-shot opening the same DB would mark the service's live crawl finished and so prunable."""
     conn.execute("UPDATE runs SET status='error', finished=?, log=log || char(10) || 'interrupted by restart' "
-                 "WHERE status='running'", (now(),))
+                 "WHERE status=?", (now(), RUN_ACTIVE))
     conn.execute("UPDATE doctor_reports SET status='error', progress=progress || 'interrupted by restart' || char(10) "
                  "WHERE status='running'")
-    return conn
 
 
 def _migrate_programs(conn) -> None:
@@ -220,7 +232,7 @@ def set_setting(conn, key: str, value: str) -> None:
 
 # runs
 def create_run(conn) -> int:
-    return conn.execute("INSERT INTO runs(started) VALUES (?)", (now(),)).lastrowid
+    return conn.execute("INSERT INTO runs(started, status) VALUES (?, ?)", (now(), RUN_ACTIVE)).lastrowid
 
 
 def finish_run(conn, id: int, status: str, matched: int, added: int, log: str) -> None:
@@ -259,15 +271,17 @@ RETENTION_DAYS = 30
 
 
 def _cutoff(days: int) -> str:
-    return (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+    return _stamp(datetime.now() - timedelta(days=days))
 
 
 def prune_downloads(conn, days: int = RETENTION_DAYS) -> int:
     return conn.execute("DELETE FROM downloads WHERE added_at < ?", (_cutoff(days),)).rowcount
 
 
-def prune_runs(conn, days: int = RETENTION_DAYS) -> int:
-    return conn.execute("DELETE FROM runs WHERE started < ? AND status <> 'running'", (_cutoff(days),)).rowcount
+def prune_runs(conn, days: int = RETENTION_DAYS, *, keep: int) -> int:
+    """Delete finished runs that started before the cutoff, never the caller's own run `keep`."""
+    return conn.execute("DELETE FROM runs WHERE started < ? AND status <> ? AND id <> ?",
+                        (_cutoff(days), RUN_ACTIVE, keep)).rowcount
 
 
 def list_downloads(conn, limit: int = 50) -> list[dict]:
