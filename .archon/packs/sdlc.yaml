@@ -1,0 +1,7 @@
+# The bundled SDLC pack's settings for this repository. Values and meanings:
+# the pack's `.pack/pack.yaml` inputs and docs/archon-factory.md.
+settings:
+  ci: forge
+  build_lane: auto
+  merge_lane: manual
+  protected_paths: ".archon/**,.github/workflows/**"

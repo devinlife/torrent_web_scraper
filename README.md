@@ -172,6 +172,8 @@ prod에서 `dry-run`을 실행하면 실행 기록이 prod DB에 남으므로 �
 
 worktree에서 작업한 변경을 실제 URL로 확인할 때는 그 worktree에서 `./server.sh preview up`을 쓴다([preview 환경](#preview-환경)).
 
+이슈를 Archon SDLC 팩으로 트리아지·구현·리뷰해 PR로 만드는 운영 방법은 [docs/archon-factory.md](docs/archon-factory.md)에 있다.
+
 ## 범위 밖
 
 사용자 인증과 외부 노출, 알림, 사이트별 전용 파서, Doctor 자동 수정, Pi에서의 실행, Cloudflare 사람 인증 우회.

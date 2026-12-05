@@ -1,0 +1,6 @@
+# Archon repo config. worktree.* is read from the registered factory clone as it is
+# (keep that clone on main and pulled).
+worktree:
+  postCreate:
+    - uv sync --frozen
+  postCreateTimeout: 300000
