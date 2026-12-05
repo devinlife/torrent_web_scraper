@@ -62,7 +62,7 @@ Archon은 Docker 없이 이 Mac(Mac Studio)에 직접 설치했다. 비밀값은
 
 라벨은 팩이 처음 쓸 때 만든다. 각 단계의 결과는 `archon state get work/<이슈 번호>`로 본다.
 
-바인딩을 설치하기 전에는 전용 체크아웃에서 손으로 돌린다. GitHub에 쓰는 명령이다.
+평소에는 아래 "운영 자동화"의 바인딩이 이 단계들을 시작한다. 손으로 돌릴 때는 전용 체크아웃에서 한다. GitHub에 쓰는 명령이다.
 
 ```sh
 cd ~/archon-factory/torrent_web_scraper
@@ -113,8 +113,115 @@ archon doctor && archon validate workflows
 archon hold lift
 ```
 
-프로바이더는 CLI와 버전이 같아야 하므로 설치 스크립트가 다시 추가한다. 띄워 둔 `archon serve`와 `workflow wake --watch`는 재시작한다. 설치된 launchd 작업은 CHANGELOG의 해당 버전 항목을 먼저 읽고, 바뀐 작업은 `remove` 뒤 `install`로 다시 건다.
+프로바이더는 CLI와 버전이 같아야 하므로 설치 스크립트가 다시 추가한다. 띄워 둔 `archon serve`는 재시작한다. wake 작업과 바인딩은 아래 "업그레이드 뒤"를 따른다. 설치된 launchd 작업은 CHANGELOG의 해당 버전 항목을 먼저 읽고, 바뀐 작업은 `remove` 뒤 `install`로 다시 건다.
 
 ## 운영 자동화(바인딩·스케줄)
 
-2단계에서 채운다: 설치할 바인딩 목록, observe 소스 파일, wake 타이머, merged worktree 정리 스케줄, launchd 작업의 `PATH`.
+`archon serve` 없이 launchd 작업만으로 돈다. 새 이슈는 1분 안에 intake가 잡는다. 다음 단계는 run이 끝나거나 질문에 답하면 바로 시작되고, 그 사이에 놓친 것은 30분 주기의 pick이 다시 줍는다.
+
+### 바인딩
+
+전용 체크아웃에서 만들었다. 파일은 `~/.archon/bindings/devinlife/torrent_web_scraper/`에 있다. 이 Mac의 경로와 사용자를 담으므로 리포에 넣지 않는다.
+
+```sh
+cd ~/archon-factory/torrent_web_scraper
+archon pack bindings sdlc --repo github.com/devinlife/torrent_web_scraper --labellers devinlife \
+  --only intake,intake-issues,intake-labels,build-queue,build-after-intake,build-after-answer,build-pick,build-pick-after-build,merge-queue,merge-after-build,merge-after-checks,merge-after-answer,build-after-merge-return,merge-pick,discoveries
+```
+
+나머지 값은 기본값이다: 호스트 `watson-mac`(`ARCHON_TRIGGER_HOST`), 실행 사용자 `archon trigger whoami`, 실행 위치 전용 체크아웃.
+
+| 종류 | 바인딩 | 등록 |
+|---|---|---|
+| 이벤트 | `intake-issues`(새 이슈), `intake-labels`(`devinlife`가 붙인 `archon-triage`), `merge-after-checks`(머지 단계가 기다리는 PR 체크 완료) | 각 파일의 JSON 객체를 아래 observe 소스 파일의 `bindings`에 넣는다 |
+| run 종료 | `build-after-intake`, `build-pick-after-build`, `merge-after-build`, `build-after-merge-return`. outcome마다 파일 하나, 모두 10개 | `archon trigger add <파일>`. `~/.archon/triggers/`에 복사되고 바로 켜진다 |
+| 답변 | `build-after-answer`, `merge-after-answer`(선택지 `merge`·`return`·`park`마다 하나). 모두 4개 | 같다 |
+| 타이머 | `build-pick`(30분), `merge-pick`(30분), `discoveries`(4시간) | `archon trigger fire --config <파일>`로 한 번 돌려 확인한 뒤 `archon trigger schedule install --config <파일>` |
+| fire 전용 | `intake`, `build-queue`, `merge-queue` | 등록하지 않는다. pick이 파일 경로로 fire한다 |
+
+넣지 않은 것: `split-queue`(큰 이슈 쪼개기. 필요해지면 추가), `discoveries-after-merge`(discoveries는 타이머로만 돈다), `intake-after-merge`(`retriage_merged`를 켜지 않았다), `metrics-*`.
+
+### observe 소스
+
+웹훅 대신 wake 작업이 `~/.archon/sources/github.json`을 읽고 60초마다 `GH_TOKEN`으로 GitHub을 조회한다. 평소에는 시간당 120건 안팎이다.
+
+```json
+{
+  "version": 1,
+  "sources": [{
+    "sourceInstanceId": "github-tws",
+    "module": "archon:github",
+    "observe": { "everySeconds": 60 },
+    "config": { "version": 1, "host": "github.com", "bindings": ["<위 이벤트 바인딩 파일 세 개의 객체>"] }
+  }]
+}
+```
+
+`webhookSecretEnv`는 넣지 않았다. 그래서 이 소스는 웹훅 전달을 모두 거부하고 조회만 한다.
+
+폴링은 이력이 아니라 조회 시점의 상태를 본다.
+
+- 보는 것: 새로 열려 열린 채로 있는 이슈, `devinlife`가 붙인 `archon-triage` 라벨, 머지 단계가 기다리는 PR 체크의 완료.
+- 못 보는 것: 이슈 수정과 재오픈(바인딩에는 있지만 웹훅으로만 온다), 코멘트, 리뷰 제출. 이슈를 고친 뒤 다시 트리아지하려면 `archon-triage`를 붙인다. 리뷰 스레드 해결, draft 해제, 새 리뷰 판정은 `merge-pick`이 30분마다 다시 읽는다.
+- 두 번의 조회 사이에 열렸다 닫힌 이슈, 붙였다 뗀 라벨은 아무것도 시작하지 않는다.
+- 설치할 때 이미 있던 이슈(#1)와 라벨도 아무것도 시작하지 않는다. 그 뒤에 열리거나 붙은 것만 시작한다.
+- 공개 리포라 누가 이슈를 열어도 intake가 돈다. `maintainers.json`에 없는 작성자의 이슈는 에이전트 없이 `archon-needs-maintainer` 라벨만 받는다.
+
+`ARCHON_WEBHOOK_SOURCES`는 `~/.archon/.env`에 넣지 않았다. 거기 두면 `archon serve`도 같은 소스를 조회한다. wake 작업을 설치하는 셸에서만 설정해, 작업이 `--sources`로 파일을 받게 했다. 조회하는 프로세스는 wake 작업 하나다. 소스 파일을 고치면 wake 작업의 watch가 스스로 끝나고 몇 초 안에 새 파일로 다시 뜬다.
+
+### launchd 작업
+
+`~/Library/LaunchAgents/com.archon.trigger.*.plist` 다섯 개. 모두 `~/.local/bin/archon`을 `ARCHON_HOME=~/.archon`으로 실행한다.
+
+| 라벨(`com.archon.trigger.` 뒤) | 하는 일 | 주기 | 기록 |
+|---|---|---|---|
+| `workflow-wake-5a49084b…` | `workflow wake --watch --json --sources ~/.archon/sources/github.json`. 답을 받은 run을 이어 가고, 대기 중인 시작을 처리하고, observe 조회와 run 파일 보존 정리를 한다 | 계속 돈다. 5초마다 패스, 조회는 60초마다. 끝나면 5초 안에 다시 뜬다 | `~/.archon/schedules/workflow-wake-5a49084b….last-pass.json`(마지막 패스. 표준 출력은 버린다) |
+| `11ec9fe9…` | `build-pick` fire | 1800초 | `~/.archon/schedules/com.archon.trigger.<라벨 뒤 id>.log` |
+| `32d64532…` | `merge-pick` fire | 1800초 | 같다 |
+| `85d2725d…` | `discoveries` fire | 14400초 | 같다 |
+| `isolation-cleanup-5a49084b…` | `isolation cleanup --merged`. 머지된 PR의 worktree를 지운다 | 21600초 | 같다 |
+
+작업은 설치한 셸의 `PATH`를 기록해 그대로 쓴다. 다섯 작업 모두 다음 값으로 설치했다.
+
+```sh
+export PATH=/Users/watson/.local/share/fnm/aliases/default/bin:/Users/watson/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+```
+
+launchd 기본 `PATH`(`/usr/bin:/bin:/usr/sbin:/sbin`)에는 `claude`, `codex`가 쓰는 `node`, `uv`, `gh`가 없다. 대화형 셸의 fnm 경로(`fnm_multishells/<pid>`)는 셸과 함께 사라지므로 기록하면 안 된다. 작업을 다시 걸 때도 이 `export`를 먼저 한다.
+
+사용자 LaunchAgent라 이 사용자가 로그인해 있고 Mac이 깨어 있을 때만 돈다. 로그아웃하면 멈추고, 잠자는 동안 놓친 주기는 다시 돌리지 않는다. 로그인하면 wake와 정리 작업은 바로 뜨고, pick과 discoveries는 다음 주기를 기다린다.
+
+### 상태 확인
+
+```sh
+archon trigger check                           # 모든 바인딩·타이머의 problems, observing.watcher.lastPass
+archon workflow wake schedule status --json    # wake 작업 등록 여부, 마지막 패스의 wake·observe 오류
+archon trigger list                            # 최근 receipt. 조회가 시작한 것도 나온다
+archon workflow runs                           # 최근 run
+archon workflow attention                      # 사람을 기다리는 것
+launchctl list | grep com.archon.trigger
+archon trigger schedule status --config <바인딩 파일>   # 타이머의 마지막 실행과 로그 경로
+```
+
+`problems`가 모두 비어 있고 `lastPass`의 `ok`가 `true`면 정상이다.
+
+### 멈추기와 제거
+
+| 하려는 것 | 명령 |
+|---|---|
+| 잠시 멈춤 | `archon hold set`. 조회·타이머·run 종료가 만든 시작은 receipt만 남기고 기다린다. `archon hold lift`로 시작된다 |
+| 타이머 제거 | `archon trigger schedule remove --config <바인딩 파일>` |
+| wake 작업 제거 | `archon workflow wake schedule remove`. 이 작업이나 `archon serve`가 없으면 답한 질문이 이어지지 않고 조회도 멈춘다 |
+| 정리 작업 제거 | `archon isolation cleanup schedule remove` |
+| run 종료·답변 바인딩 끄기 | `~/.archon/triggers/`에서 그 파일을 지운다. v0.18.0에는 `trigger remove`가 없다 |
+| 이벤트 바인딩 끄기 | 소스 파일의 `bindings`에서 뺀다. 파일 자체를 지우면 wake 작업이 소스를 읽지 못해 패스마다 실패한다 |
+
+도는 run은 위 어느 것으로도 멈추지 않는다. `archon workflow status --all`, `archon workflow cancel <run-id>`를 쓴다.
+
+### 업그레이드 뒤
+
+위 "업그레이드" 절의 순서에 이어서 한다.
+
+1. wake 작업은 실행 파일이 바뀐 것을 보고 스스로 끝나며(종료 코드 75) 새 버전으로 다시 뜬다. 다른 작업은 같은 경로를 실행하므로 그대로 둔다. CHANGELOG가 작업을 다시 걸라고 하면 위 `PATH`를 `export`한 셸에서 `remove` 뒤 `install`한다. wake 작업은 `ARCHON_WEBHOOK_SOURCES=/Users/watson/.archon/sources/github.json archon workflow wake schedule install`로 건다.
+2. 팩의 바인딩 선언이 바뀌었으면 전용 체크아웃에서 위 `pack bindings` 명령에 `--force`를 붙여 다시 만든다. run 종료·답변 파일은 `archon trigger add`로 다시 넣는다(같은 이름은 덮어쓴다). 새로 생긴 파일은 추가하고, 없어진 파일은 `~/.archon/triggers/`에서 지운다. 이벤트 바인딩 객체는 소스 파일에 다시 옮긴다. 타이머 주기가 바뀌었으면 그 타이머를 `remove` 뒤 `install`한다.
+3. `archon trigger check`에 문제가 없는지 본다.
