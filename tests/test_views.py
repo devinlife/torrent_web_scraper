@@ -1,3 +1,4 @@
+import sqlite3
 from datetime import datetime
 
 from app.views import ago, dt, dur, logmark, templates
@@ -83,9 +84,16 @@ def test_healthz(tmp_path, monkeypatch):
     db.finish_run(conn, new, "error", 0, 0, "site down")  # a failed crawl is not a failed container
     db.finish_run(conn, old, "ok", 1, 1, "")
     conn.execute("UPDATE runs SET started=? WHERE id=?", ("2026-12-01T10:00:00", new))
-    statements = []
+    statements, summary = [], {"id", "status", "started"}
+
+    def deny_run_details(action, table, column, *_):  # the crawl log grows with every run
+        unused = action == sqlite3.SQLITE_READ and table == "runs" and column not in summary
+        return sqlite3.SQLITE_DENY if unused else sqlite3.SQLITE_OK
+
     conn.set_trace_callback(statements.append)
+    conn.set_authorizer(deny_run_details)
     res = client.get("/healthz")
+    conn.set_authorizer(None)
     conn.set_trace_callback(None)
     assert len(statements) == 1  # the probe polls forever: one light query per request
     assert res.status_code == 200

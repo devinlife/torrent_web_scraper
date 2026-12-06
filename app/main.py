@@ -107,14 +107,18 @@ class Unhealthy(BaseModel):
     db: Literal["error"]
 
 
-@app.get("/healthz", response_model=Health, responses={503: {"model": Unhealthy}})
+DB_UNAVAILABLE = HTTPStatus.SERVICE_UNAVAILABLE
+
+
+@app.get("/healthz", response_model=Health, responses={DB_UNAVAILABLE: {"model": Unhealthy}})
 async def healthz(request: Request):
     """Liveness for the compose healthcheck: one light DB query. A failed last run is still healthy."""
     try:
         last_run = db.latest_run(request.app.state.db)
     except sqlite3.Error:
-        return JSONResponse(Unhealthy(ok=False, env=config.APP_ENV, db="error").model_dump(), status_code=503)
-    return Health(ok=True, env=config.APP_ENV, db="ok", last_run=last_run)
+        return JSONResponse(Unhealthy(ok=False, env=config.APP_ENV, db="error").model_dump(),
+                            status_code=DB_UNAVAILABLE)
+    return {"ok": True, "env": config.APP_ENV, "db": "ok", "last_run": last_run}
 
 
 # dashboard
