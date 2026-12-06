@@ -256,11 +256,14 @@ def clean_site_fields(url: str, boards: list[str]) -> tuple[str, list[str]]
     # ValueError: "bad url" (not URL_RE), "bad board: <b>" (not BOARD_RE), "boards empty"
 def now() -> str
 def connect(path: str | Path) -> sqlite3.Connection
-    # mkdir parent, pragmas, DDL, seed, then mark stale: runs/doctor_reports with status='running' -> 'error' (+ "interrupted by restart" appended to log/progress). Idempotent.
+    # mkdir parent, pragmas, DDL, seed (programs and their registration tokens, backfilled for older DBs, in one
+    # transaction; existing tokens are kept), then mark stale: runs/doctor_reports with status='running' -> 'error' (+ "interrupted by restart" appended to log/progress). Idempotent.
 def list_programs(conn, enabled_only: bool = False) -> list[dict]          # ORDER BY id
 def add_program(conn, name: str, resolution: str) -> int                   # ValueError: empty name, bad resolution, duplicate name
+    # program row + settings `registration:<id>` random token, in one transaction
 def set_program_enabled(conn, id: int, enabled: bool) -> None
-def delete_program(conn, id: int) -> None
+def delete_program(conn, id: int) -> None                                  # token + program row, in one transaction
+def programs_to_crawl(conn) -> list[dict]                                  # enabled programs, each with its `registration` token
 def list_sites(conn, enabled_only: bool = False) -> list[dict]             # ORDER BY id
 def get_site(conn, id: int) -> dict | None
 def update_site(conn, id: int, *, url: str | None = None, boards: list[str] | None = None,
@@ -273,9 +276,13 @@ def list_runs(conn, limit: int = 20) -> list[dict]                         # ORD
 def get_run(conn, id: int) -> dict | None
 def download_exists(conn, info_hash: str) -> bool
 def episode_exists(conn, program_id: int, episode: str) -> bool
-def add_download(conn, info_hash: str, program_id: int, episode: str | None, title: str, site: str) -> bool
-    # False on IntegrityError (hash PK or (program_id, episode) UNIQUE)
+def add_download(conn, info_hash: str, program_id: int | None, episode: str | None, title: str, site: str,
+                 registration: str | None = None) -> bool
+    # False on IntegrityError (hash PK or (program_id, episode) UNIQUE). With `registration` (the crawl's snapshot),
+    # the INSERT itself links program_id only while that token is still in settings; once the program is deleted or
+    # replaced (ids and names are reused), the hash is recorded with program_id NULL. The crawler always passes it.
 def list_downloads(conn, limit: int = 50) -> list[dict]                    # LEFT JOIN programs -> program_name; ORDER BY added_at DESC
+def latest_download_per_program(conn) -> dict[int, dict]                   # program_id -> newest row (added_at, rowid); one query
 def create_doctor_report(conn, site_id: int, model: str) -> int            # status 'running'
 def append_doctor_progress(conn, id: int, line: str) -> None               # progress = progress || line || char(10)
 def finish_doctor_report(conn, id: int, status: str, verdict: str | None,
@@ -293,7 +300,7 @@ L(msg) = log.append(f"{datetime.now():%H:%M:%S} {msg}")
 move(site, old, new) = dry_run ? L(f"site {site.name}: would move {old} -> {new} (dry-run)")   # dry-run writes only the run row
                       : (db.update_site(conn, site.id, url=new); L(f"site {site.name}: domain moved {old} -> {new}")); return new
 try:
-  sites = db.list_sites(conn, enabled_only=True); progs = db.list_programs(conn, enabled_only=True)
+  sites = db.list_sites(conn, enabled_only=True); progs = db.programs_to_crawl(conn)   # snapshot with tokens
   if not sites or not progs: L("nothing to do (no enabled sites/programs)"); status = "ok"; goto finish
   seen = set(); tr_down = False; ok_sites = 0
   for site in sites:
@@ -336,7 +343,7 @@ try:
         if dry_run: L(f"  dry-run: would add {h}"); continue
         try: res = await asyncio.to_thread(add_magnet, crawler.magnet_uri(h))
         except TransmissionError as e: L(f"  transmission FAIL {e}"); tr_down = soft_fail = True; continue
-        db.add_download(conn, h, p.id, ep, title, site.name)       # recorded for "duplicate" too
+        db.add_download(conn, h, p.id, ep, title, site.name, p.registration)   # recorded for "duplicate" too; NULL program if p was deleted/replaced
         if res == "added": added += 1
         L(f"  {res} {h}")
     if site_any: (dry_run or db.update_site(conn, site.id, last_ok_at=db.now())); ok_sites += 1   # one working board is enough
