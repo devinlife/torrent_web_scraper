@@ -5,6 +5,7 @@ import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 
+RUN_ACTIVE = "running"  # a crawl in progress; restart recovery ends it, pruning never deletes it
 PROGRAMS_DDL = """
 CREATE TABLE IF NOT EXISTS {}(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,
@@ -21,7 +22,7 @@ CREATE TABLE IF NOT EXISTS sites(
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS runs(
   id INTEGER PRIMARY KEY, started TEXT NOT NULL, finished TEXT,
-  status TEXT NOT NULL DEFAULT 'running',
+  status TEXT NOT NULL DEFAULT '""" + RUN_ACTIVE + """',
   matched INTEGER NOT NULL DEFAULT 0, added INTEGER NOT NULL DEFAULT 0, log TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS downloads(
   info_hash TEXT PRIMARY KEY,
@@ -63,8 +64,13 @@ URL_RE = re.compile(r"^https?://[A-Za-z0-9.-]+(?::\d+)?$")
 BOARD_RE = re.compile(r"^/\S*$")
 
 
+def _stamp(t: datetime) -> str:
+    """Stored timestamps compare as text, so every writer and cutoff must encode them alike."""
+    return t.isoformat(timespec="seconds")
+
+
 def now() -> str:
-    return datetime.now().isoformat(timespec="seconds")
+    return _stamp(datetime.now())
 
 
 def connect(path: str | Path) -> sqlite3.Connection:
@@ -263,9 +269,18 @@ def add_download(conn, info_hash: str, program_id: int, episode: str | None, tit
 RETENTION_DAYS = 30
 
 
+def _cutoff(days: int) -> str:
+    return _stamp(datetime.now() - timedelta(days=days))
+
+
 def prune_downloads(conn, days: int = RETENTION_DAYS) -> int:
-    cutoff = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
-    return conn.execute("DELETE FROM downloads WHERE added_at < ?", (cutoff,)).rowcount
+    return conn.execute("DELETE FROM downloads WHERE added_at < ?", (_cutoff(days),)).rowcount
+
+
+def prune_runs(conn, days: int = RETENTION_DAYS, keep: int | None = None) -> int:
+    """Delete finished runs that started before the cutoff, except run `keep` (the caller's own) when given."""
+    return conn.execute("DELETE FROM runs WHERE started < ? AND status <> ? AND id IS NOT ?",
+                        (_cutoff(days), RUN_ACTIVE, keep)).rowcount
 
 
 def list_downloads(conn, limit: int = 50) -> list[dict]:
