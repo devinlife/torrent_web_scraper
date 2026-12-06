@@ -98,7 +98,8 @@ def test_programs_page_last_download(tmp_path, monkeypatch):
     from app import db
 
     conn = db.connect(tmp_path / "app.db")
-    got, none = db.add_program(conn, "받은 것", ["any"]), db.add_program(conn, "못 받은 것", ["any"])
+    got = db.add_program(conn, "받은 것", ["any"])
+    db.add_program(conn, "못 받은 것", ["any"])
     _download(conn, "h1", got, "E12", "2026-10-18T19:18:00", "토렌트썸")
     row = programs_rows(conn, monkeypatch)
     assert "E12 · 토렌트썸 · " in row["받은 것"] and ">10-18 19:18</time>" in row["받은 것"]

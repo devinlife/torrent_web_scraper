@@ -39,7 +39,7 @@
 4. 켜진 프로그램마다 `crawler.match(title, program)`: 프로그램 이름의 모든 단어(공백 분리, 대소문자 무시)가 제목에 포함 AND 해상도 일치(`any`면 통과). 첫 매칭 프로그램 1개만.
 5. 매칭된 게시글의 회차 키 `crawler.episode_key(title)`로 `downloads`에 `(program_id, episode)`가 이미 있으면 **상세 페이지 접속 없이** 건너뛴다(브라우저 호출 절약).
 6. 상세 페이지 fetch → `crawler.extract_magnets(html)` → 첫 magnet의 정규화 해시. `downloads`에 `info_hash`가 있으면 건너뛴다.
-7. `transmission.add_magnet()`이 `added`나 `duplicate`를 돌려주면 `downloads` INSERT(`duplicate`도 기록해 다시 시도하지 않음). 프로그램은 실행 시작에 `db.programs_to_crawl`로 등록 토큰과 함께 읽고, INSERT는 `db.add_download(..., registration)`으로 그 토큰이 그대로일 때만 `program_id`를 붙인다. 그사이 프로그램이 삭제되거나 id가 재사용되면 해시만 `program_id` NULL로 남긴다. `TransmissionError`면 기록하지 않고 그 실행의 남은 추가를 건너뛴다(`partial`). `UNIQUE(program_id, episode)` 위반은 경쟁 상황의 안전망일 뿐이며 정상 경로에서는 5단계에서 걸러진다.
+7. `transmission.add_magnet()`이 `added`나 `duplicate`를 돌려주면 `downloads` INSERT(`duplicate`도 기록해 다시 시도하지 않음). `TransmissionError`면 기록하지 않고 그 실행의 남은 추가를 건너뛴다(`partial`). `UNIQUE(program_id, episode)` 위반은 경쟁 상황의 안전망일 뿐이며 정상 경로에서는 5단계에서 걸러진다.
 8. 게시판이 하나라도 성공한 사이트는 성공으로 보고 `sites.last_ok_at` 갱신. 실패한 게시판이 있으면 실행은 `partial`, 성공한 사이트가 없으면 `error`. `runs` 행에 status(`ok` / `partial` / `error`), matched, added, log(원문 문자열) 기록.
 
 로그는 `list[str]`에 모았다가 끝에 `"\n".join`으로 저장한다. 로깅 프레임워크 설정 금지. `print` 대신 stdlib `logging` 기본 설정 1줄만.

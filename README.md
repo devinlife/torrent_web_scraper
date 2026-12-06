@@ -149,7 +149,7 @@ curl -fsS "$URL/"
 |---|---|
 | `programs` | 등록한 프로그램(이름, 해상도, 켜기) |
 | `sites` | 사이트 URL, 게시판 목록, 켜기, 마지막 성공 시각 |
-| `settings` | `interval_min`, `doctor_model`, 프로그램마다 `registration:<id>`(등록을 구별하는 토큰. 크롤링 중 지우고 다시 등록한 프로그램에 이전 다운로드를 붙이지 않는다) |
+| `settings` | `interval_min`, `doctor_model` |
 | `runs` | 실행 기록(상태, 매칭/추가 건수, 로그) |
 | `downloads` | 추가한 해시와 회차(중복 방지 기준) |
 | `doctor_reports` | 진단 리포트(판정, JSON, 비용, 진행 로그) |

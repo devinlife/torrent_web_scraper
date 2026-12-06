@@ -35,7 +35,7 @@ async def run_once(conn, browser, *, add_magnet=transmission.add_magnet, dry_run
         return new
 
     try:
-        sites, progs = db.list_sites(conn, enabled_only=True), db.programs_to_crawl(conn)
+        sites, progs = db.list_sites(conn, enabled_only=True), db.list_programs(conn, enabled_only=True)
         if not sites or not progs:
             L("nothing to do (no enabled sites/programs)")
             status = "ok"
@@ -123,8 +123,7 @@ async def run_once(conn, browser, *, add_magnet=transmission.add_magnet, dry_run
                             L(f"  transmission FAIL {e}")
                             tr_down = soft_fail = True
                             continue
-                        # recorded for "duplicate" too; the program may have been deleted or replaced since the snapshot
-                        db.add_download(conn, h, p["id"], ep, title, name, p["registration"])
+                        db.add_download(conn, h, p["id"], ep, title, name)  # recorded for "duplicate" too
                         if res == "added":
                             added += 1
                         L(f"  {res} {h}")

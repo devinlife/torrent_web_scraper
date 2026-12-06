@@ -2,7 +2,6 @@
 import json
 import re
 import sqlite3
-from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -79,11 +78,8 @@ def connect(path: str | Path) -> sqlite3.Connection:
     if "pages" not in {r[1] for r in conn.execute("PRAGMA table_info(sites)")}:
         conn.execute("ALTER TABLE sites ADD COLUMN " + PAGES_COL)
     conn.executemany("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", SEED_SETTINGS)
-    with _transaction(conn):
-        if not conn.execute("SELECT 1 FROM programs LIMIT 1").fetchone():
-            conn.executemany("INSERT INTO programs(name, resolution, enabled) VALUES (?, ?, ?)", SEED_PROGRAMS)
-        conn.execute("INSERT OR IGNORE INTO settings(key, value) SELECT ? || id, " + _TOKEN + " FROM programs",
-                     (REGISTRATION,))  # seeded programs, and programs registered before tokens existed
+    if not conn.execute("SELECT 1 FROM programs LIMIT 1").fetchone():
+        conn.executemany("INSERT INTO programs(name, resolution, enabled) VALUES (?, ?, ?)", SEED_PROGRAMS)
     if not conn.execute("SELECT 1 FROM sites LIMIT 1").fetchone():
         conn.executemany("INSERT INTO sites(name, url, boards, enabled) VALUES (?, ?, ?, ?)",
                          [(n, u, json.dumps(b), e) for n, u, b, e in SEED_SITES])
@@ -111,14 +107,6 @@ def _migrate_programs(conn) -> None:
         raise
     finally:
         conn.execute("PRAGMA foreign_keys=ON")
-
-
-@contextmanager
-def _transaction(conn):
-    """For a program and its registration token: a crawl, in this or another process, sees both or neither."""
-    conn.execute("BEGIN IMMEDIATE")
-    with conn:  # commits, or rolls back when the body or the commit fails
-        yield
 
 
 def _all(conn, sql: str, *args) -> list[dict]:
@@ -154,13 +142,9 @@ def add_program(conn, name: str, resolutions: list[str]) -> int:
         raise ValueError("이름을 입력하세요")
     resolution = clean_resolution(resolutions)
     try:
-        with _transaction(conn):
-            id = conn.execute("INSERT INTO programs(name, resolution) VALUES (?, ?)", (name, resolution)).lastrowid
-            conn.execute("INSERT OR REPLACE INTO settings(key, value) VALUES (?, " + _TOKEN + ")",
-                         (f"{REGISTRATION}{id}",))  # replaces a token left by a program deleted outside the app
+        return conn.execute("INSERT INTO programs(name, resolution) VALUES (?, ?)", (name, resolution)).lastrowid
     except sqlite3.IntegrityError:
         raise ValueError(f"이미 있는 이름입니다: {name}") from None
-    return id
 
 
 def set_program_resolution(conn, id: int, resolutions: list[str]) -> None:
@@ -171,22 +155,8 @@ def set_program_enabled(conn, id: int, enabled: bool) -> None:
     conn.execute("UPDATE programs SET enabled=? WHERE id=?", (int(enabled), id))
 
 
-# Ids and names are both reused, so a crawl tells the registration it matched from a later one by a random token,
-# kept in settings under REGISTRATION + id from the program's insert to its delete.
-REGISTRATION = "registration:"
-_TOKEN = "lower(hex(randomblob(8)))"
-
-
-def programs_to_crawl(conn) -> list[dict]:
-    """Enabled programs, each with its `registration` token for add_download."""
-    return _all(conn, "SELECT p.*, s.value AS registration FROM programs p JOIN settings s ON s.key = ? || p.id "
-                      "WHERE p.enabled=1 ORDER BY p.id", REGISTRATION)
-
-
 def delete_program(conn, id: int) -> None:
-    with _transaction(conn):
-        conn.execute("DELETE FROM settings WHERE key=?", (f"{REGISTRATION}{id}",))
-        conn.execute("DELETE FROM programs WHERE id=?", (id,))
+    conn.execute("DELETE FROM programs WHERE id=?", (id,))
 
 
 # sites
@@ -276,16 +246,10 @@ def episode_exists(conn, program_id: int, episode: str) -> bool:
                         (program_id, episode)).fetchone() is not None
 
 
-def add_download(conn, info_hash: str, program_id: int | None, episode: str | None, title: str, site: str,
-                 registration: str | None = None) -> bool:
-    """With `registration` (from programs_to_crawl), the download keeps program_id only while that registration
-    exists; once it is deleted, or replaced by a new program with its id, the hash is recorded without a program."""
-    pid = "(SELECT :pid FROM settings WHERE key = :key AND value = :reg)" if registration else ":pid"
+def add_download(conn, info_hash: str, program_id: int, episode: str | None, title: str, site: str) -> bool:
     try:
         conn.execute("INSERT INTO downloads(info_hash, program_id, episode, title, site, added_at) "
-                     f"SELECT :h, {pid}, :ep, :title, :site, :at",
-                     {"h": info_hash, "pid": program_id, "key": f"{REGISTRATION}{program_id}", "reg": registration,
-                      "ep": episode, "title": title, "site": site, "at": now()})
+                     "VALUES (?, ?, ?, ?, ?, ?)", (info_hash, program_id, episode, title, site, now()))
         return True
     except sqlite3.IntegrityError:
         return False
