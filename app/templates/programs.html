@@ -22,8 +22,8 @@
 
 {% call box("목록 · " ~ programs|length) %}
   {% if programs %}<div class="tw"><table class="grid">
-    <thead><tr><th class="num">순서</th><th>이름</th><th>해상도</th><th>켜기</th><th class="end"><span class="sr-only">삭제</span></th></tr></thead>
-    <tbody>{% for p in programs %}{% set sel = p.resolution.split(",") %}
+    <thead><tr><th class="num">순서</th><th>이름</th><th>해상도</th><th>마지막 다운로드</th><th>켜기</th><th class="end"><span class="sr-only">삭제</span></th></tr></thead>
+    <tbody>{% for p in programs %}{% set sel = p.resolution.split(",") %}{% set d = last.get(p.id) %}
     <tr{% if not p.enabled %} class="off"{% endif %}>
       <td class="num dim">{{ loop.index }}</td>
       <td{% if p.enabled %} class="hi"{% endif %}>{{ p.name }}</td>
@@ -33,6 +33,8 @@
           {%- for r in RESOLUTIONS %}<label class="ck"><input type="checkbox" name="resolution" value="{{ r }}"{{ " checked" if r in sel }}><span>{{ r }}</span></label>{% endfor %}
           <button class="btn">저장</button></form>
       </details></td>
+      <td>{% if d %}{{ d.episode or "-" }} · {{ d.site }} · {{ d.added_at|dt }} <span class="dim">· {{ d.added_at|ago }}</span>
+        {%- else %}<span class="dim">없음</span>{% endif %}</td>
       <td><form method="post" action="/programs/{{ p.id }}/enabled">
         <input type="hidden" name="enabled" value="{{ 0 if p.enabled else 1 }}">
         <button class="chk" role="switch" aria-checked="{{ 'true' if p.enabled else 'false' }}" aria-label="{{ p.name }} 사용">사용</button>

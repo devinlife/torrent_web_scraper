@@ -276,6 +276,7 @@ def episode_exists(conn, program_id: int, episode: str) -> bool
 def add_download(conn, info_hash: str, program_id: int, episode: str | None, title: str, site: str) -> bool
     # False on IntegrityError (hash PK or (program_id, episode) UNIQUE)
 def list_downloads(conn, limit: int = 50) -> list[dict]                    # LEFT JOIN programs -> program_name; ORDER BY added_at DESC
+def latest_download_per_program(conn) -> dict[int, dict]                   # program_id -> newest row (added_at, rowid); one query
 def create_doctor_report(conn, site_id: int, model: str) -> int            # status 'running'
 def append_doctor_progress(conn, id: int, line: str) -> None               # progress = progress || line || char(10)
 def finish_doctor_report(conn, id: int, status: str, verdict: str | None,

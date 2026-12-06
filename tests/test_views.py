@@ -65,6 +65,110 @@ def test_sites_page_url_changes(tmp_path):
     assert "자동 변경됨" in html
 
 
+def get_programs(conn, monkeypatch):
+    """GET /programs, served at NOW from `conn`."""
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    from app.scheduler import Scheduler
+
+    monkeypatch.setitem(templates.env.filters, "dt", lambda v: dt(v, NOW))
+    monkeypatch.setitem(templates.env.filters, "ago", lambda v: ago(v, NOW))
+    monkeypatch.setattr(app.state, "db", conn, raising=False)  # no lifespan: no browser, no scheduler loop
+    monkeypatch.setattr(app.state, "scheduler", Scheduler(conn, None), raising=False)
+    r = TestClient(app).get("/programs")
+    assert r.status_code == 200
+    return r
+
+
+def programs_rows(conn, monkeypatch) -> dict[str, str]:
+    """The HTML of GET /programs as program name -> its table row."""
+    import html
+    import re
+
+    rows = get_programs(conn, monkeypatch).text.partition("<tbody>")[2].split("<tr")[1:]
+    return {html.unescape(re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)[1]): row for row in rows}
+
+
+def _download(conn, h, pid, ep, at, site="s"):
+    from app import db
+
+    db.add_download(conn, h, pid, ep, h, site)
+    conn.execute("UPDATE downloads SET added_at=? WHERE info_hash=?", (at, h))
+
+
+def test_programs_page_last_download(tmp_path, monkeypatch):
+    from app import db
+
+    conn = db.connect(tmp_path / "app.db")
+    got = db.add_program(conn, "받은 것", ["any"])
+    db.add_program(conn, "못 받은 것", ["any"])
+    _download(conn, "h1", got, "E12", "2026-10-18T19:18:00", "토렌트썸")
+    row = programs_rows(conn, monkeypatch)
+    assert "E12 · 토렌트썸 · " in row["받은 것"] and ">10-18 19:18</time>" in row["받은 것"]
+    assert "42분 전" in row["받은 것"] and "없음" not in row["받은 것"]
+    assert '<span class="dim">없음</span>' in row["못 받은 것"]
+
+
+def test_programs_page_newest_download_without_episode(tmp_path, monkeypatch):
+    from app import db
+
+    conn = db.connect(tmp_path / "app.db")
+    p = db.add_program(conn, "회차 없음", ["any"])
+    _download(conn, "old", p, "E1", "2026-10-17T10:00:00")
+    _download(conn, "new", p, None, "2026-10-18T19:00:00", "토렌트썸")
+    row = programs_rows(conn, monkeypatch)["회차 없음"]
+    assert "- · 토렌트썸 · " in row and ">10-18 19:00</time>" in row and "1시간 전" in row
+    assert "E1" not in row
+
+
+def test_programs_page_busy_program_hides_no_other(tmp_path, monkeypatch):
+    from app import db
+
+    conn = db.connect(tmp_path / "app.db")
+    busy, rare = db.add_program(conn, "많이 받음", ["any"]), db.add_program(conn, "가끔 받음", ["any"])
+    _download(conn, "rare", rare, "E7", "2026-10-08T12:00:00")
+    for i in range(60):
+        _download(conn, f"b{i}", busy, f"E{i}", f"2026-10-18T10:{i:02}:00")
+    row = programs_rows(conn, monkeypatch)
+    assert "E7 · s · " in row["가끔 받음"] and "10일 전" in row["가끔 받음"]
+    assert "E59 · s · " in row["많이 받음"]
+
+
+def test_programs_page_reads_downloads_once(tmp_path, monkeypatch):
+
+    from app import db
+
+    def reads(n: int) -> tuple[int, int]:
+        """Statements run by GET /programs with n programs that each have a download: (all, reading downloads)."""
+        path = tmp_path / f"{n}.db"
+        conn = db.connect(path)
+        for i in range(n):
+            _download(conn, f"h{i}", db.add_program(conn, f"p{i}", ["any"]), "E1", "2026-10-18T19:00:00")
+        # no statement cache: every run of a statement is prepared again, so the authorizer sees repeats too
+        conn = sqlite3.connect(path, isolation_level=None, check_same_thread=False, cached_statements=0)
+        conn.row_factory = sqlite3.Row
+        counts, prepared_read = [0, 0], [False]
+
+        def authorize(action, table, *_):  # runs while a statement is prepared, before it runs and is traced
+            if action == sqlite3.SQLITE_READ and table == "downloads":
+                prepared_read[0] = True
+            return sqlite3.SQLITE_OK
+
+        def trace(_sql):
+            counts[0] += 1
+            counts[1] += prepared_read[0]
+            prepared_read[0] = False
+
+        conn.set_authorizer(authorize)
+        conn.set_trace_callback(trace)
+        get_programs(conn, monkeypatch)
+        return counts[0], counts[1]
+
+    one, six = reads(1), reads(6)
+    assert one == six and one[1] == 1
+
+
 def test_healthz(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
