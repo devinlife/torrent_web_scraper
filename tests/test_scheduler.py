@@ -1,7 +1,9 @@
 import asyncio
 import inspect
+import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest.mock import create_autospec
 
 import pytest
 
@@ -177,12 +179,12 @@ def test_run_once_prunes_old_runs_unless_dry_run(tmp_path, monkeypatch, dry_run)
         return real(*args, **kwargs)
     monkeypatch.setattr(db, "prune_runs", spy)
     conn = db.connect(tmp_path / "app.db")
-    month_ago = (datetime.now() - timedelta(days=31)).isoformat(timespec="seconds")
+    month_ago = db._stamp(datetime.now() - timedelta(days=31))
     old = [db.create_run(conn) for _ in range(2)]
     conn.execute("UPDATE runs SET started=?, status='ok'", (month_ago,))
     recent = db.create_run(conn)
     conn.execute("UPDATE runs SET started=?, status='ok' WHERE id=?",
-                 ((datetime.now() - timedelta(days=15)).isoformat(timespec="seconds"), recent))
+                 (db._stamp(datetime.now() - timedelta(days=15)), recent))
     rid = asyncio.run(run_once(conn, FakeBrowser(), dry_run=dry_run, add_magnet=lambda m: "added"))
     run = db.get_run(conn, rid)
     assert run is not None and "done:" in run["log"]
@@ -192,17 +194,13 @@ def test_run_once_prunes_old_runs_unless_dry_run(tmp_path, monkeypatch, dry_run)
     assert kept == ([] if dry_run else [rid])
 
 
-def test_run_once_finishes_when_prune_fails(tmp_path):
+def test_run_once_finishes_when_prune_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "prune_runs", create_autospec(
+        db.prune_runs, side_effect=sqlite3.OperationalError("disk I/O error injected")))
     conn = db.connect(tmp_path / "app.db")
     db.update_site(conn, 1, boards=["/v-4-16"])
     db.update_site(conn, 2, enabled=False)
     db.update_site(conn, 3, enabled=False)
-    old = db.create_run(conn)
-    conn.execute("UPDATE runs SET started=?, status='ok' WHERE id=?",
-                 ((datetime.now() - timedelta(days=31)).isoformat(timespec="seconds"), old))
-    conn.execute("CREATE TEMP TRIGGER fail_prune BEFORE DELETE ON runs "
-                 "BEGIN SELECT RAISE(ABORT, 'disk I/O error injected'); END")
     run = db.get_run(conn, asyncio.run(run_once(conn, FakeBrowser(), add_magnet=lambda m: "added")))
     assert (run["status"], run["added"]) == ("ok", 1)
     assert "disk I/O error injected" in run["log"]
-    assert db.get_run(conn, old) is not None
