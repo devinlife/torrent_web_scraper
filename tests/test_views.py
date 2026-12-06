@@ -1,11 +1,11 @@
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import threading
-from collections import defaultdict
 from datetime import datetime
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -95,11 +95,13 @@ def test_healthz(tmp_path, monkeypatch):
     db.finish_run(conn, new, "error", 0, 0, "site down")  # a failed crawl is not a failed container
     db.finish_run(conn, old, "ok", 1, 1, "")
     conn.execute("UPDATE runs SET started=? WHERE id=?", ("2026-12-01T10:00:00", new))
-    # the probe polls forever: the run log must stay out of the row it reads
-    assert db.latest_run(conn) == {"id": new, "status": "error", "started": "2026-12-01T10:00:00"}
     statements = []
     conn.set_trace_callback(statements.append)
+    # the probe polls forever: reading any other column of runs (the log above all) fails the query
+    conn.set_authorizer(lambda action, table, column, *_: sqlite3.SQLITE_DENY if action == sqlite3.SQLITE_READ
+                        and table == "runs" and column not in ("id", "status", "started") else sqlite3.SQLITE_OK)
     res = client.get("/healthz")
+    conn.set_authorizer(None)
     conn.set_trace_callback(None)
     assert res.status_code == 200
     assert res.json() == {"ok": True, "env": "preview", "db": "ok",
@@ -109,67 +111,68 @@ def test_healthz(tmp_path, monkeypatch):
     conn.close()
     res = client.get("/healthz")
     assert res.status_code == 503
-    assert res.json() == {"ok": False, "env": "preview", "db": "error"}  # no path or error text leaks
-    route = next(r for r in app.routes if getattr(r, "path", None) == "/healthz")
-    route.responses[503]["model"].model_validate(res.json())  # the declared 503 schema matches what is sent
+    body = res.json()
+    assert body == {"ok": False, "env": "preview", "db": "error"}  # no path or error text leaks
+    # the 503 schema clients see in /openapi.json describes exactly this body
+    spec = app.openapi()
+    ref = spec["paths"]["/healthz"]["get"]["responses"]["503"]["content"]["application/json"]["schema"]["$ref"]
+    schema = spec["components"]["schemas"][ref.rsplit("/", 1)[1]]
+    assert set(schema["required"]) == set(schema["properties"]) == set(body)
+    for key, value in body.items():
+        prop = schema["properties"][key]
+        assert prop["type"] == {bool: "boolean", str: "string"}[type(value)] and prop.get("const", value) == value, key
 
 
 class _Stub(BaseHTTPRequestHandler):
-    """Answers each path with `server.status[path]` (404 if absent) and records it in `server.seen`."""
+    """Answers a path with `server.status[path]` (404 if absent); an absolute-form (proxied) request gets 200."""
 
     def do_GET(self):
         self.server.seen.append(self.path)
-        self.send_response(self.server.status.get(self.path, 404))
+        self.send_response(200 if self.path.startswith("http://") else self.server.status.get(self.path, 404))
         self.end_headers()
 
     def log_message(self, *args):
         pass
 
 
-@pytest.fixture
-def stub_server():
-    servers = []
-
-    def start(status):
-        server = ThreadingHTTPServer(("127.0.0.1", 0), _Stub)
-        server.status, server.seen = status, []
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        servers.append(server)
-        return server
-
-    yield start
-    for server in servers:
-        server.shutdown()
-        server.server_close()
-
-
 @pytest.mark.parametrize(("manifest", "paths"), [("compose.yaml", ["/healthz"]),
                                                  ("compose.preview.yaml", ["/healthz", "/"])])
-def test_compose_healthcheck_probes_local_app(manifest, paths, stub_server):
-    """Runs the healthcheck compose actually uses against a stand-in app, behind a proxy that always says 200."""
+def test_compose_healthcheck_probes_local_app(manifest, paths):
+    """Runs the healthcheck compose actually uses against a stand-in app that is also the configured proxy."""
     from app.main import app
 
     root = Path(__file__).parent.parent
-    probe = yaml.safe_load((root / manifest).read_text())["services"]["scraper"]["healthcheck"]["test"]
+    service = yaml.safe_load((root / manifest).read_text())["services"]["scraper"]
+    healthcheck = service["healthcheck"]
+    assert not healthcheck.get("disable")
+    probe = healthcheck["test"]
     assert probe[:3] == ["CMD", "python", "-c"]
+    assert not {"command", "entrypoint"} & service.keys()  # so the Dockerfile CMD is the listener
     cmd = next(line for line in (root / "Dockerfile").read_text().splitlines() if line.startswith("CMD "))
     argv = json.loads(cmd.removeprefix("CMD "))
     listener = f"127.0.0.1:{argv[argv.index('--port') + 1]}"
     assert listener in probe[3]
     assert set(paths) <= {r.path for r in app.routes if "GET" in getattr(r, "methods", ())}
 
-    proxy = stub_server({})
-    proxy.status = defaultdict(lambda: 200)
     env = {k: v for k, v in os.environ.items() if k.lower() not in ("no_proxy", "http_proxy")}
-    env["http_proxy"] = f"http://127.0.0.1:{proxy.server_port}"
+    with HTTPServer(("127.0.0.1", 0), _Stub) as server:
+        address = f"127.0.0.1:{server.server_port}"
+        env["http_proxy"] = f"http://{address}"
+        code = probe[3].replace(listener, address)
+        worker = threading.Thread(target=server.serve_forever)
+        worker.start()
 
-    def run(status):
-        local = stub_server(status)
-        code = probe[3].replace(listener, f"127.0.0.1:{local.server_port}")
-        return subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, timeout=30).returncode, local.seen
+        def run(status):
+            server.status, server.seen = status, []
+            returncode = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, timeout=30).returncode
+            assert not [p for p in server.seen if p.startswith("http://")]  # nothing went through the proxy
+            return returncode
 
-    assert run(dict.fromkeys(paths, 200)) == (0, paths)
-    for failing in paths:
-        returncode, _ = run({**dict.fromkeys(paths, 200), failing: 503})
-        assert returncode != 0, failing
-    assert proxy.seen == []
+        try:
+            assert run(dict.fromkeys(paths, 200)) == 0
+            assert server.seen == paths
+            for failing in paths:
+                assert run({**dict.fromkeys(paths, 200), failing: 503}) != 0, failing
+        finally:
+            server.shutdown()
+            worker.join()
