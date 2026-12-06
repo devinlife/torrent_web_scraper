@@ -31,8 +31,7 @@ changes keep the uvicorn route above as the default.
   `./data/preview`, and returns once the healthcheck passes. It needs no `.env`.
 - Verify what the change claims: `docker compose ls` and
   `docker inspect --format '{{.State.Health.Status}}' <container>` for health,
-  `curl -fsS "$(./server.sh preview url)/"` (or the path the change adds) for the web UI;
-  the app has no `/healthz`.
+  `curl -fsS "$(./server.sh preview url)/"` (or the path the change adds) for the web UI.
 - Always run `./server.sh preview down` from that same worktree when done, also after a
   failed `up` or a failed check. It removes the containers, network and image; the
   project name comes from the worktree folder and path, so it cannot hit another stack.
