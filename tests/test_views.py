@@ -62,3 +62,27 @@ def test_sites_page_url_changes(tmp_path):
     html = templates.get_template("sites.html").render(request=SimpleNamespace(url=SimpleNamespace(path="/sites")), **ctx)
     assert html.count("URL 자동 변경 8건") == 1 and "x6.com → x7.com · 리다이렉트" in html and html.count("→ x") == 5
     assert "자동 변경됨" in html
+
+
+def test_healthz(tmp_path, monkeypatch):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+
+    from app import config, db
+    from app.main import healthz
+
+    monkeypatch.setattr(config, "APP_ENV", "preview")
+    conn = db.connect(tmp_path / "app.db")
+    req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(db=conn)))
+    assert asyncio.run(healthz(req)) == {"ok": True, "env": "preview", "db": "ok", "last_run": None}
+
+    run = db.create_run(conn)
+    db.finish_run(conn, run, "error", 0, 0, "site down")  # a failed crawl is not a failed container
+    body = asyncio.run(healthz(req))
+    assert body["ok"] is True and body["last_run"]["id"] == run and body["last_run"]["status"] == "error"
+    assert set(body["last_run"]) == {"id", "status", "started"}
+
+    conn.close()
+    res = asyncio.run(healthz(req))
+    assert res.status_code == 503 and json.loads(res.body)["ok"] is False

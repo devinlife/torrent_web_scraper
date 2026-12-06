@@ -16,8 +16,8 @@ services:
       PREVIEW_NAME: ${PREVIEW_NAME:-}
     init: true
     shm_size: 1gb
-    healthcheck: # lets `up --wait` return only once the web UI answers
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=3)"]
+    healthcheck: # lets `up --wait` return only once /healthz answers
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
       interval: 2s
       timeout: 5s
       retries: 30

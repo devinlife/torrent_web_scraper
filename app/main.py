@@ -1,6 +1,7 @@
 """FastAPI app: lifespan wiring and the plain-HTML screens."""
 import asyncio
 import logging
+import sqlite3
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 
@@ -9,7 +10,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -83,6 +84,17 @@ def shell(request: Request) -> dict:
 
 
 templates.context_processors.append(shell)
+
+
+@app.get("/healthz")
+async def healthz(request: Request):
+    """Liveness for the compose healthcheck: one light DB query. A failed last run is still healthy."""
+    try:
+        runs = db.list_runs(request.app.state.db, 1)
+    except sqlite3.Error:
+        return JSONResponse({"ok": False, "env": config.APP_ENV, "db": "error"}, status_code=503)
+    last_run = {k: runs[0][k] for k in ("id", "status", "started")} if runs else None
+    return {"ok": True, "env": config.APP_ENV, "db": "ok", "last_run": last_run}
 
 
 # dashboard
