@@ -10,13 +10,14 @@ from app.scheduler import Scheduler, run_once
 
 FIX = Path(__file__).parent / "fixtures"
 HASH = "4e4d86cbee91db107def6d3fd24271afd28130e2"
+BOARD = "https://torrentsome268.com/v-4-16"
 PAGES = {
-    "https://torrentsome268.com/v-4-16": "torrentsome/board.html",
+    BOARD: "torrentsome/board.html",
     "https://torrentsome268.com/v/311439": "torrentsome/detail.html",
     "https://torrentzota206.com/t/4/16.html": "torrentzota/board.html",
     "https://torrentzota206.com/torrent/r6o77rg.html": "torrentzota/detail.html",
 }
-DETAILS = {"https://torrentsome268.com/v/311439", "https://torrentzota206.com/torrent/r6o77rg.html"}
+DETAILS = {url for url, page in PAGES.items() if page.endswith("/detail.html")}
 
 
 DOWN = FetchResult(0, "", "", "net::ERR_CONNECTION_CLOSED")
@@ -167,26 +168,26 @@ def test_older_board_pages_are_crawled(tmp_path):
     assert not [u for u in b.urls if "?page=" in u]
 
 
-BOARD = "https://torrentsome268.com/v-4-16"
-
-
 class EditsProgramsMidCrawl(FakeBrowser):
     """Runs `edit` once, while the crawler awaits the first fetch of one of `urls`."""
 
     def __init__(self, edit, urls):
         super().__init__()
         self.edit, self.urls_to_edit = edit, urls
+        self.fetched_by_edit: list[str] = []  # the urls asked for up to and including the one that ran the edit
 
     async def fetch(self, url, **kw):
         if url in self.urls_to_edit and self.edit:
             self.edit, edit = None, self.edit
+            self.fetched_by_edit = [*self.urls, url]
             edit()
         return await super().fetch(url, **kw)
 
 
 def _crawl_one_site(tmp_path, edit, during):
     """Crawls one site whose one match is 놀면 뭐하니, running `edit` from another connection (as the web app
-    would beside a standalone crawl) while the crawler awaits `during`: the board, the detail page or Transmission."""
+    would beside a standalone crawl) while the crawler awaits `during`: the board, the detail page or Transmission;
+    or, for "write+k", right before the k-th statement the crawler runs once Transmission has answered."""
     conn = db.connect(tmp_path / "app.db")
     db.update_site(conn, 1, boards=["/v-4-16"])
     for i in (2, 3):
@@ -194,17 +195,38 @@ def _crawl_one_site(tmp_path, edit, during):
     noh = next(p["id"] for p in db.list_programs(conn) if p["name"] == "놀면 뭐하니")
     conn.execute("DELETE FROM programs WHERE id > ?", (noh,))  # its id is now the highest, so reusable
     web = db.connect(tmp_path / "app.db")
-    run_edit = lambda: edit(web, noh)  # noqa: E731
-    browser = FakeBrowser() if during == "transmission" else EditsProgramsMidCrawl(
-        run_edit, {BOARD} if during == "board" else DETAILS)
+    edited = []
+    run_edit = lambda: edited.append(edit(web, noh))  # noqa: E731
     add = (lambda m: run_edit() or "added") if during == "transmission" else (lambda m: "added")
+    browser = FakeBrowser()
+    if during in ("board", "detail"):
+        browser = EditsProgramsMidCrawl(run_edit, {BOARD} if during == "board" else DETAILS)
+    elif during.startswith("write"):
+        k, answered, statements = int(during.partition("+")[2] or 0), [], []
+
+        def add(m):
+            answered.append(m)
+            return "added"
+
+        def trace(_sql):  # runs as a statement starts, before it reads or writes
+            if answered and len(statements) <= k:
+                statements.append(_sql)
+                if len(statements) == k + 1:
+                    run_edit()
+        conn.set_trace_callback(trace)
     asyncio.run(run_once(conn, browser, add_magnet=add))
+    conn.set_trace_callback(None)
+    assert edited, "the edit never ran"
+    if during == "board":
+        assert not DETAILS & set(browser.fetched_by_edit)
     [d] = db.list_downloads(conn)
     assert d["info_hash"] == HASH
     return conn, noh, d
 
 
-DURING = ["board", "detail", "transmission"]
+# while a fetch or Transmission is awaited, and on each side of the download's insert
+DURING = ["board", "detail", "transmission", "write", "write+1", "write+2"]
+
 
 
 @pytest.mark.parametrize("during", DURING)

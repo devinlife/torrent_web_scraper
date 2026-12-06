@@ -79,10 +79,11 @@ def connect(path: str | Path) -> sqlite3.Connection:
     if "pages" not in {r[1] for r in conn.execute("PRAGMA table_info(sites)")}:
         conn.execute("ALTER TABLE sites ADD COLUMN " + PAGES_COL)
     conn.executemany("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", SEED_SETTINGS)
-    if not conn.execute("SELECT 1 FROM programs LIMIT 1").fetchone():
-        conn.executemany("INSERT INTO programs(name, resolution, enabled) VALUES (?, ?, ?)", SEED_PROGRAMS)
-    conn.execute("INSERT OR IGNORE INTO settings(key, value) SELECT ? || id, " + _TOKEN + " FROM programs",
-                 (REGISTRATION,))  # programs registered before tokens existed
+    with _transaction(conn):
+        if not conn.execute("SELECT 1 FROM programs LIMIT 1").fetchone():
+            conn.executemany("INSERT INTO programs(name, resolution, enabled) VALUES (?, ?, ?)", SEED_PROGRAMS)
+        conn.execute("INSERT OR IGNORE INTO settings(key, value) SELECT ? || id, " + _TOKEN + " FROM programs",
+                     (REGISTRATION,))  # seeded programs, and programs registered before tokens existed
     if not conn.execute("SELECT 1 FROM sites LIMIT 1").fetchone():
         conn.executemany("INSERT INTO sites(name, url, boards, enabled) VALUES (?, ?, ?, ?)",
                          [(n, u, json.dumps(b), e) for n, u, b, e in SEED_SITES])
@@ -116,12 +117,8 @@ def _migrate_programs(conn) -> None:
 def _transaction(conn):
     """For a program and its registration token: a crawl, in this or another process, sees both or neither."""
     conn.execute("BEGIN IMMEDIATE")
-    try:
+    with conn:  # commits, or rolls back when the body or the commit fails
         yield
-    except BaseException:
-        conn.execute("ROLLBACK")
-        raise
-    conn.execute("COMMIT")
 
 
 def _all(conn, sql: str, *args) -> list[dict]:

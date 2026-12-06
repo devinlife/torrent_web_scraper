@@ -82,10 +82,8 @@ def get_programs(conn, monkeypatch):
 
 def programs_rows(conn, monkeypatch) -> dict[str, str]:
     """The HTML of GET /programs as program name -> its table row."""
-    from markupsafe import escape
-
     r = get_programs(conn, monkeypatch)
-    return {p["name"]: next(row for row in r.text.split("<tr")[1:] if f">{escape(p['name'])}</td>" in row)
+    return {p["name"]: next(row for row in r.text.split("<tr")[1:] if f'action="/programs/{p["id"]}/enabled"' in row)
             for p in r.context["programs"]}
 
 
