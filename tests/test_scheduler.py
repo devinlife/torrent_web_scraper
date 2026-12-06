@@ -165,3 +165,52 @@ def test_older_board_pages_are_crawled(tmp_path):
     b = FakeBrowser()
     asyncio.run(run_once(conn, b, dry_run=True))
     assert not [u for u in b.urls if "?page=" in u]
+
+
+class EditsProgramsMidCrawl(FakeBrowser):
+    """Runs `edit` while the crawler awaits the detail page, after it matched a program."""
+
+    def __init__(self, edit):
+        super().__init__()
+        self.edit = edit
+
+    async def fetch(self, url, **kw):
+        if url in DETAILS:
+            self.edit()
+        return await super().fetch(url, **kw)
+
+
+def _crawl_one_site(tmp_path, edit):
+    conn = db.connect(tmp_path / "app.db")
+    db.update_site(conn, 1, boards=["/v-4-16"])
+    for i in (2, 3):
+        db.update_site(conn, i, enabled=False)
+    noh = next(p["id"] for p in db.list_programs(conn) if p["name"] == "놀면 뭐하니")
+    conn.execute("DELETE FROM programs WHERE id > ?", (noh,))  # its id is now the highest, so reusable
+    asyncio.run(run_once(conn, EditsProgramsMidCrawl(lambda: edit(conn, noh)), add_magnet=lambda m: "added"))
+    [d] = db.list_downloads(conn)
+    assert d["info_hash"] == HASH
+    return conn, noh, d
+
+
+def test_download_of_replaced_program_keeps_no_program(tmp_path, monkeypatch):
+    from tests.test_views import programs_rows
+
+    def replace(conn, noh):
+        db.delete_program(conn, noh)
+        assert db.add_program(conn, "다른 프로그램", ["any"]) == noh
+
+    conn, noh, d = _crawl_one_site(tmp_path, replace)
+    assert d["program_id"] is None
+    assert db.latest_download_per_program(conn) == {}
+    assert '<span class="dim">없음</span>' in programs_rows(conn, monkeypatch)["다른 프로그램"]
+
+
+def test_download_of_deleted_program_keeps_no_program(tmp_path):
+    conn, noh, d = _crawl_one_site(tmp_path, lambda conn, noh: db.delete_program(conn, noh))
+    assert d["program_id"] is None
+
+
+def test_download_of_program_switched_off_mid_crawl_keeps_it(tmp_path):
+    conn, noh, d = _crawl_one_site(tmp_path, lambda conn, noh: db.set_program_enabled(conn, noh, False))
+    assert d["program_id"] == noh

@@ -123,7 +123,9 @@ async def run_once(conn, browser, *, add_magnet=transmission.add_magnet, dry_run
                             L(f"  transmission FAIL {e}")
                             tr_down = soft_fail = True
                             continue
-                        db.add_download(conn, h, p["id"], ep, title, name)  # recorded for "duplicate" too
+                        # the awaits above let the program be deleted, and its id reused, since the match
+                        pid = db.current_program_id(conn, p)
+                        db.add_download(conn, h, pid, ep, title, name)  # recorded for "duplicate" too
                         if res == "added":
                             added += 1
                         L(f"  {res} {h}")

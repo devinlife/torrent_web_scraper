@@ -246,7 +246,13 @@ def episode_exists(conn, program_id: int, episode: str) -> bool:
                         (program_id, episode)).fetchone() is not None
 
 
-def add_download(conn, info_hash: str, program_id: int, episode: str | None, title: str, site: str) -> bool:
+def current_program_id(conn, program: dict) -> int | None:
+    """The program's id while it still names that program (names are unique and never change); else None."""
+    row = conn.execute("SELECT id FROM programs WHERE id=? AND name=?", (program["id"], program["name"])).fetchone()
+    return row[0] if row else None
+
+
+def add_download(conn, info_hash: str, program_id: int | None, episode: str | None, title: str, site: str) -> bool:
     try:
         conn.execute("INSERT INTO downloads(info_hash, program_id, episode, title, site, added_at) "
                      "VALUES (?, ?, ?, ?, ?, ?)", (info_hash, program_id, episode, title, site, now()))

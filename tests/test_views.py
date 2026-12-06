@@ -64,25 +64,77 @@ def test_sites_page_url_changes(tmp_path):
     assert "자동 변경됨" in html
 
 
-def test_programs_page_last_download(tmp_path):
+def programs_rows(conn, monkeypatch) -> dict[str, str]:
+    """GET /programs rendered at NOW, as program name -> its table row."""
     import asyncio
-    from datetime import datetime, timedelta
     from types import SimpleNamespace
     from unittest import mock
 
-    from app import db
     from app.main import programs
 
-    conn = db.connect(tmp_path / "app.db")
-    got, none = db.add_program(conn, "받은 것", ["any"]), db.add_program(conn, "못 받은 것", ["any"])
-    db.add_download(conn, "h1", got, "E12", "제목", "토렌트썸")
-    at = datetime.now() - timedelta(minutes=42)
-    conn.execute("UPDATE downloads SET added_at=?", (at.isoformat(timespec="seconds"),))
+    monkeypatch.setitem(templates.env.filters, "dt", lambda v: dt(v, NOW))
+    monkeypatch.setitem(templates.env.filters, "ago", lambda v: ago(v, NOW))
     req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(db=conn)))
     with mock.patch("app.main.page", lambda req, tpl, **ctx: ctx):
         ctx = asyncio.run(programs(req))
     html = templates.get_template("programs.html").render(request=SimpleNamespace(url=SimpleNamespace(path="/programs")), **ctx)
-    row = {name: next(r for r in html.split("<tr")[1:] if f">{name}</td>" in r) for name in ("받은 것", "못 받은 것")}
-    assert "E12 · 토렌트썸 · " in row["받은 것"] and f"{at:%H:%M}</time>" in row["받은 것"] and "42분 전" in row["받은 것"]
-    assert "없음" not in row["받은 것"]
+    return {p["name"]: next(r for r in html.split("<tr")[1:] if f">{p['name']}</td>" in r) for p in ctx["programs"]}
+
+
+def _download(conn, h, pid, ep, at, site="s"):
+    from app import db
+
+    db.add_download(conn, h, pid, ep, h, site)
+    conn.execute("UPDATE downloads SET added_at=? WHERE info_hash=?", (at, h))
+
+
+def test_programs_page_last_download(tmp_path, monkeypatch):
+    from app import db
+
+    conn = db.connect(tmp_path / "app.db")
+    got, none = db.add_program(conn, "받은 것", ["any"]), db.add_program(conn, "못 받은 것", ["any"])
+    _download(conn, "h1", got, "E12", "2026-10-18T19:18:00", "토렌트썸")
+    row = programs_rows(conn, monkeypatch)
+    assert "E12 · 토렌트썸 · " in row["받은 것"] and ">10-18 19:18</time>" in row["받은 것"]
+    assert "42분 전" in row["받은 것"] and "없음" not in row["받은 것"]
     assert '<span class="dim">없음</span>' in row["못 받은 것"]
+
+
+def test_programs_page_newest_download_without_episode(tmp_path, monkeypatch):
+    from app import db
+
+    conn = db.connect(tmp_path / "app.db")
+    p = db.add_program(conn, "회차 없음", ["any"])
+    _download(conn, "old", p, "E1", "2026-10-17T10:00:00")
+    _download(conn, "new", p, None, "2026-10-18T19:00:00", "토렌트썸")
+    row = programs_rows(conn, monkeypatch)["회차 없음"]
+    assert "- · 토렌트썸 · " in row and ">10-18 19:00</time>" in row and "1시간 전" in row
+    assert "E1" not in row
+
+
+def test_programs_page_busy_program_hides_no_other(tmp_path, monkeypatch):
+    from app import db
+
+    conn = db.connect(tmp_path / "app.db")
+    busy, rare = db.add_program(conn, "많이 받음", ["any"]), db.add_program(conn, "가끔 받음", ["any"])
+    _download(conn, "rare", rare, "E7", "2026-10-08T12:00:00")
+    for i in range(60):
+        _download(conn, f"b{i}", busy, f"E{i}", f"2026-10-18T10:{i:02}:00")
+    row = programs_rows(conn, monkeypatch)
+    assert "E7 · s · " in row["가끔 받음"] and "10일 전" in row["가끔 받음"]
+    assert "E59 · s · " in row["많이 받음"]
+
+
+def test_programs_page_reads_downloads_once(tmp_path, monkeypatch):
+    from app import db
+
+    def download_reads(n: int) -> int:
+        conn = db.connect(tmp_path / f"{n}.db")
+        for i in range(n):
+            _download(conn, f"h{i}", db.add_program(conn, f"p{i}", ["any"]), "E1", "2026-10-18T19:00:00")
+        reads = []
+        conn.set_trace_callback(lambda sql: reads.append(sql) if "downloads" in sql.lower() else None)
+        programs_rows(conn, monkeypatch)
+        return len(reads)
+
+    assert download_reads(1) == download_reads(6)
