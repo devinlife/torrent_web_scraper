@@ -149,4 +149,4 @@ def test_latest_download_per_program(tmp_path):
     last = db.latest_download_per_program(conn)
     assert set(last) == {a, b}
     assert (last[a]["episode"], last[a]["site"], last[a]["added_at"]) == ("A2", "s-a2", "2026-10-19T08:00:00")
-    assert last[b]["info_hash"] == "b1"
+    assert last[b]["episode"] == "B1"

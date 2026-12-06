@@ -269,7 +269,7 @@ def list_downloads(conn, limit: int = 50) -> list[dict]:
 
 
 def latest_download_per_program(conn) -> dict[int, dict]:
-    rows = _all(conn, "SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY program_id "
+    rows = _all(conn, "SELECT program_id, episode, site, added_at FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY program_id "
                       "ORDER BY added_at DESC, rowid DESC) AS rn FROM downloads WHERE program_id IS NOT NULL) "
                       "WHERE rn = 1")
     return {r["program_id"]: r for r in rows}

@@ -82,9 +82,11 @@ def get_programs(conn, monkeypatch):
 
 def programs_rows(conn, monkeypatch) -> dict[str, str]:
     """The HTML of GET /programs as program name -> its table row."""
-    r = get_programs(conn, monkeypatch)
-    return {p["name"]: next(row for row in r.text.split("<tr")[1:] if f'action="/programs/{p["id"]}/enabled"' in row)
-            for p in r.context["programs"]}
+    import html
+    import re
+
+    rows = get_programs(conn, monkeypatch).text.split("<tbody>", 1)[1].split("<tr")[1:]
+    return {html.unescape(re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)[1]): row for row in rows}
 
 
 def _download(conn, h, pid, ep, at, site="s"):
