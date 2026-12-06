@@ -3,7 +3,7 @@
 Sources, in order of precedence: research (`research-crawler.md`, `research-sdk.md`) > `arch-constraints.md` > `plan.md`. Fixture checks behind the numbers here were run on 2026-10-18 with stdlib `html.parser`.
 
 Global rules (everyone):
-- Python 3.12, pinned via `.python-version`. No runtime dependencies beyond those in `pyproject.toml`; pytest is the only dev dependency. `[tool.pytest.ini_options] pythonpath = ["."]` lets `tests/` import `app`.
+- Python 3.12, pinned via `.python-version`. No runtime dependencies beyond those in `pyproject.toml`; the dev dependencies are pytest and pyyaml (the tests read the compose files); neither enters the image. `[tool.pytest.ini_options] pythonpath = ["."]` lets `tests/` import `app`.
 - Timestamps come from `db.now()`, which returns `datetime.now().isoformat(timespec="seconds")` (local time, TZ=Asia/Seoul).
 - All `db.*` calls happen on the event-loop thread only. Never call them inside `asyncio.to_thread`.
 - Secrets never go into logs, reports or the progress text.
@@ -623,7 +623,7 @@ That is 22 test functions in 4 files; `uv run pytest -q` reports 56 passed with 
 
 | area | command | expected |
 |---|---|---|
-| tests | `uv run pytest -q` (Mac) | All pass, no network used. |
+| tests | `uv run pytest -q` (Mac) | All pass with no external network; the compose healthcheck tests bind local `127.0.0.1` sockets. |
 | crawl | `./server.sh dev dry-run` | Lines `site 토렌트썸: /v-4-16 -> N posts` for 9 boards (3 sites × 3). A `match [놀면 뭐하니] ...` line with `dry-run: would add <hash>` (later sites say `skip: episode exists` only if a real add happened). Final `done: ... status=ok`. |
 | transmission | Mac host: `set -a; . ./.env; set +a; uv run python -c "from app import transmission as t; print(t.rpc('session-get')['version'])"` | `2.94 (d8e60ee44f)` |
 | transmission | Mac host: `... uv run python -c "from app import transmission as t; print(t.add_magnet('magnet:?xt=urn:btih:<hash>'))"`, run twice | `added`, then `duplicate`. The torrent shows in the Pi Transmission web UI. |
