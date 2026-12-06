@@ -5,6 +5,7 @@ import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 
+RUN_ACTIVE = "running"  # a crawl in progress; restart recovery ends it, pruning never deletes it
 PROGRAMS_DDL = """
 CREATE TABLE IF NOT EXISTS {}(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,
@@ -21,7 +22,7 @@ CREATE TABLE IF NOT EXISTS sites(
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS runs(
   id INTEGER PRIMARY KEY, started TEXT NOT NULL, finished TEXT,
-  status TEXT NOT NULL DEFAULT 'running',
+  status TEXT NOT NULL DEFAULT '""" + RUN_ACTIVE + """',
   matched INTEGER NOT NULL DEFAULT 0, added INTEGER NOT NULL DEFAULT 0, log TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS downloads(
   info_hash TEXT PRIMARY KEY,
@@ -63,9 +64,6 @@ URL_RE = re.compile(r"^https?://[A-Za-z0-9.-]+(?::\d+)?$")
 BOARD_RE = re.compile(r"^/\S*$")
 
 
-RUN_ACTIVE = "running"  # a crawl in progress; restart recovery ends it, pruning never deletes it
-
-
 def _stamp(t: datetime) -> str:
     """Stored timestamps compare as text, so every writer and cutoff must encode them alike."""
     return t.isoformat(timespec="seconds")
@@ -91,16 +89,12 @@ def connect(path: str | Path) -> sqlite3.Connection:
     if not conn.execute("SELECT 1 FROM sites LIMIT 1").fetchone():
         conn.executemany("INSERT INTO sites(name, url, boards, enabled) VALUES (?, ?, ?, ?)",
                          [(n, u, json.dumps(b), e) for n, u, b, e in SEED_SITES])
-    return conn
-
-
-def recover_interrupted(conn) -> None:
-    """Mark work a restart cut off. Only the service owns crawls and Doctor, so only its startup may call this:
-    a one-shot opening the same DB would mark the service's live crawl finished and so prunable."""
+    # Anything still 'running' was cut off by a restart.
     conn.execute("UPDATE runs SET status='error', finished=?, log=log || char(10) || 'interrupted by restart' "
-                 "WHERE status=?", (now(), RUN_ACTIVE))
+                 "WHERE status='running'", (now(),))
     conn.execute("UPDATE doctor_reports SET status='error', progress=progress || 'interrupted by restart' || char(10) "
                  "WHERE status='running'")
+    return conn
 
 
 def _migrate_programs(conn) -> None:
@@ -232,7 +226,7 @@ def set_setting(conn, key: str, value: str) -> None:
 
 # runs
 def create_run(conn) -> int:
-    return conn.execute("INSERT INTO runs(started, status) VALUES (?, ?)", (now(), RUN_ACTIVE)).lastrowid
+    return conn.execute("INSERT INTO runs(started) VALUES (?)", (now(),)).lastrowid
 
 
 def finish_run(conn, id: int, status: str, matched: int, added: int, log: str) -> None:
@@ -278,9 +272,9 @@ def prune_downloads(conn, days: int = RETENTION_DAYS) -> int:
     return conn.execute("DELETE FROM downloads WHERE added_at < ?", (_cutoff(days),)).rowcount
 
 
-def prune_runs(conn, days: int = RETENTION_DAYS, *, keep: int) -> int:
-    """Delete finished runs that started before the cutoff, never the caller's own run `keep`."""
-    return conn.execute("DELETE FROM runs WHERE started < ? AND status <> ? AND id <> ?",
+def prune_runs(conn, days: int = RETENTION_DAYS, keep: int | None = None) -> int:
+    """Delete finished runs that started before the cutoff, except run `keep` (the caller's own) when given."""
+    return conn.execute("DELETE FROM runs WHERE started < ? AND status <> ? AND id IS NOT ?",
                         (_cutoff(days), RUN_ACTIVE, keep)).rowcount
 
 

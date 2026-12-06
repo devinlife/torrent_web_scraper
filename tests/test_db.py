@@ -91,8 +91,6 @@ def test_stale_marking_and_progress(tmp_path):
     assert db.get_doctor_report(conn, did)["progress"].splitlines() == ["one", "two"]
     conn.close()
     conn = db.connect(path)
-    assert db.get_run(conn, rid)["status"] == "running"  # a one-shot's open leaves the service's crawl alone
-    db.recover_interrupted(conn)
     assert db.get_run(conn, rid)["status"] == "error"
     assert db.get_doctor_report(conn, did)["status"] == "error"
     assert db.latest_doctor_report_per_site(conn)[1]["id"] == did
@@ -122,21 +120,22 @@ def test_prune_runs_by_start_time(tmp_path, monkeypatch):
     clock = [datetime(2026, 1, 1, 11, 59, 59)]
     monkeypatch.setattr(db, "datetime", type("Clock", (datetime,), {"now": classmethod(lambda cls: clock[0])}))
     conn = db.connect(tmp_path / "app.db")
-    expired = []
     for status in ("ok", "error", "partial"):
-        expired.append(db.create_run(conn))
-        db.finish_run(conn, expired[-1], status, 0, 0, "")
+        db.finish_run(conn, db.create_run(conn), status, 0, 0, "")
     running = db.create_run(conn)
     own = db.create_run(conn)
     db.finish_run(conn, own, "error", 0, 0, "")  # the caller's own run, already marked finished
-    kept = []
-    for t in (datetime(2026, 1, 1, 12, 0, 0), datetime(2026, 1, 1, 12, 0, 1)):
-        clock[0] = t
-        kept.append(db.create_run(conn))
-        db.finish_run(conn, kept[-1], "ok", 0, 0, "")
+    finished_late = db.create_run(conn)
+    at_cutoff, after_cutoff = db.create_run(conn), db.create_run(conn)
+    for rid, started in ((at_cutoff, "2026-01-01T12:00:00"), (after_cutoff, "2026-01-01T12:00:01")):
+        conn.execute("UPDATE runs SET started=?, status='ok' WHERE id=?", (started, rid))
     clock[0] = datetime(2026, 1, 31, 12, 0, 0)
-    assert db.prune_runs(conn, keep=own) == 3
-    assert {r["id"] for r in db.list_runs(conn)} == {running, own, *kept}
+    db.finish_run(conn, finished_late, "ok", 0, 0, "")
+    assert db.prune_runs(conn, keep=own) == 4
+    assert {r["id"] for r in db.list_runs(conn)} == {running, own, at_cutoff, after_cutoff}
+    assert db.prune_runs(conn, 30) == 1
+    assert db.prune_runs(conn) == 0
+    assert {r["id"] for r in db.list_runs(conn)} == {running, at_cutoff, after_cutoff}
 
 
 def test_url_changes(tmp_path):
