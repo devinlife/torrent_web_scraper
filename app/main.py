@@ -7,11 +7,13 @@ from datetime import datetime, timedelta
 
 from http import HTTPStatus
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import config, db, doctor
@@ -86,15 +88,33 @@ def shell(request: Request) -> dict:
 templates.context_processors.append(shell)
 
 
-@app.get("/healthz")
+class LastRun(BaseModel):
+    id: int
+    status: str
+    started: str
+
+
+class Health(BaseModel):
+    ok: Literal[True]
+    env: str
+    db: Literal["ok"]
+    last_run: LastRun | None
+
+
+class Unhealthy(BaseModel):
+    ok: Literal[False]
+    env: str
+    db: Literal["error"]
+
+
+@app.get("/healthz", response_model=Health, responses={503: {"model": Unhealthy}})
 async def healthz(request: Request):
     """Liveness for the compose healthcheck: one light DB query. A failed last run is still healthy."""
     try:
-        runs = db.list_runs(request.app.state.db, 1)
+        last_run = db.latest_run(request.app.state.db)
     except sqlite3.Error:
-        return JSONResponse({"ok": False, "env": config.APP_ENV, "db": "error"}, status_code=503)
-    last_run = {k: runs[0][k] for k in ("id", "status", "started")} if runs else None
-    return {"ok": True, "env": config.APP_ENV, "db": "ok", "last_run": last_run}
+        return JSONResponse(Unhealthy(ok=False, env=config.APP_ENV, db="error").model_dump(), status_code=503)
+    return Health(ok=True, env=config.APP_ENV, db="ok", last_run=last_run)
 
 
 # dashboard

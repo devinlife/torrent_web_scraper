@@ -65,24 +65,51 @@ def test_sites_page_url_changes(tmp_path):
 
 
 def test_healthz(tmp_path, monkeypatch):
-    import asyncio
-    import json
-    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
 
     from app import config, db
-    from app.main import healthz
+    from app.main import app
 
     monkeypatch.setattr(config, "APP_ENV", "preview")
     conn = db.connect(tmp_path / "app.db")
-    req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(db=conn)))
-    assert asyncio.run(healthz(req)) == {"ok": True, "env": "preview", "db": "ok", "last_run": None}
+    monkeypatch.setattr(app.state, "db", conn, raising=False)
+    client = TestClient(app)  # no `with`: the lifespan would start the browser and the scheduler
 
-    run = db.create_run(conn)
-    db.finish_run(conn, run, "error", 0, 0, "site down")  # a failed crawl is not a failed container
-    body = asyncio.run(healthz(req))
-    assert body["ok"] is True and body["last_run"]["id"] == run and body["last_run"]["status"] == "error"
-    assert set(body["last_run"]) == {"id", "status", "started"}
+    res = client.get("/healthz")
+    assert res.status_code == 200
+    assert res.json() == {"ok": True, "env": "preview", "db": "ok", "last_run": None}
+
+    old, new = db.create_run(conn), db.create_run(conn)
+    db.finish_run(conn, new, "error", 0, 0, "site down")  # a failed crawl is not a failed container
+    db.finish_run(conn, old, "ok", 1, 1, "")
+    conn.execute("UPDATE runs SET started=? WHERE id=?", ("2026-12-01T10:00:00", new))
+    statements = []
+    conn.set_trace_callback(statements.append)
+    res = client.get("/healthz")
+    conn.set_trace_callback(None)
+    assert res.status_code == 200
+    assert res.json() == {"ok": True, "env": "preview", "db": "ok",
+                          "last_run": {"id": new, "status": "error", "started": "2026-12-01T10:00:00"}}
+    assert len(statements) == 1
 
     conn.close()
-    res = asyncio.run(healthz(req))
-    assert res.status_code == 503 and json.loads(res.body)["ok"] is False
+    res = client.get("/healthz")
+    assert res.status_code == 503
+    assert res.json() == {"ok": False, "env": "preview", "db": "error"}  # no path or error text leaks
+    assert "503" in client.get("/openapi.json").json()["paths"]["/healthz"]["get"]["responses"]
+
+
+def test_compose_healthchecks_target_healthz():
+    import re
+    from pathlib import Path
+
+    from app.main import app
+
+    root = Path(__file__).parent.parent
+    port = re.search(r'"--port", "(\d+)"', (root / "Dockerfile").read_text())[1]
+    routes = {r.path for r in app.routes if "GET" in getattr(r, "methods", ())}
+    for name in ("compose.yaml", "compose.preview.yaml"):
+        probe = re.search(r"healthcheck:.*\n\s+test: (.+)", (root / name).read_text())[1]
+        target = re.search(r"http://127\.0\.0\.1:(\d+)(/[^']*)", probe)
+        assert (target[1], target[2]) == (port, "/healthz"), name
+        assert target[2] in routes
