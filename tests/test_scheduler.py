@@ -204,3 +204,20 @@ def test_run_once_finishes_when_prune_fails(tmp_path, monkeypatch):
     run = db.get_run(conn, asyncio.run(run_once(conn, FakeBrowser(), add_magnet=lambda m: "added")))
     assert (run["status"], run["added"]) == ("ok", 1)
     assert "disk I/O error injected" in run["log"]
+
+
+def test_run_once_finishes_when_sqlite_rejects_runs_prune(tmp_path):
+    conn = db.connect(tmp_path / "app.db")
+    db.update_site(conn, 1, boards=["/v-4-16"])
+    db.update_site(conn, 2, enabled=False)
+    db.update_site(conn, 3, enabled=False)
+    old = db.create_run(conn)
+    conn.execute("UPDATE runs SET started=?, status='ok' WHERE id=?",
+                 (db._stamp(datetime.now() - timedelta(days=31)), old))
+    conn.execute("CREATE TEMP TRIGGER fail_prune BEFORE DELETE ON runs "
+                 "BEGIN SELECT RAISE(ABORT, 'disk I/O error injected'); END")
+    run = db.get_run(conn, asyncio.run(run_once(conn, FakeBrowser(), add_magnet=lambda m: "added")))
+    assert (run["status"], run["added"]) == ("ok", 1)
+    assert "disk I/O error injected" in run["log"]
+    assert "pruned 0 runs" not in run["log"]
+    assert db.get_run(conn, old) is not None
