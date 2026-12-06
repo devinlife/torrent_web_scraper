@@ -34,6 +34,10 @@ APP_ENV=dev DATA_DIR=$D TRANSMISSION_URL= TRANSMISSION_USER= TRANSMISSION_PASSWO
 Open `http://127.0.0.1:8765/` and stop the server by its PID. Do not press 지금 실행 (it
 crawls the live sites) or 진단 (it runs a paid Claude agent against them).
 
+For a change to `Dockerfile`, `compose*.yaml`, `.dockerignore` or `server.sh`, check it in
+the per-worktree preview environment instead: `./server.sh preview up`, `url`, then
+`down` from the same worktree (README, "preview 환경"). The first build takes ~20 minutes.
+
 ## Invariants
 
 - Never run `./server.sh prod …` and never set `APP_ENV=prod`: prod adds torrents to the
