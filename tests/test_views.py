@@ -84,10 +84,10 @@ def test_healthz(tmp_path, monkeypatch):
     db.finish_run(conn, new, "error", 0, 0, "site down")  # a failed crawl is not a failed container
     db.finish_run(conn, old, "ok", 1, 1, "")
     conn.execute("UPDATE runs SET started=? WHERE id=?", ("2026-12-01T10:00:00", new))
-    statements, summary = [], {"id", "status", "started"}
+    statements, last_run = [], {"id": new, "status": "error", "started": "2026-12-01T10:00:00"}
 
     def deny_run_details(action, table, column, *_):  # the crawl log grows with every run
-        unused = action == sqlite3.SQLITE_READ and table == "runs" and column not in summary
+        unused = action == sqlite3.SQLITE_READ and table == "runs" and column not in last_run
         return sqlite3.SQLITE_DENY if unused else sqlite3.SQLITE_OK
 
     conn.set_trace_callback(statements.append)
@@ -97,8 +97,7 @@ def test_healthz(tmp_path, monkeypatch):
     conn.set_trace_callback(None)
     assert len(statements) == 1  # the probe polls forever: one light query per request
     assert res.status_code == 200
-    assert res.json() == {"ok": True, "env": "preview", "db": "ok",
-                          "last_run": {"id": new, "status": "error", "started": "2026-12-01T10:00:00"}}
+    assert res.json() == {"ok": True, "env": "preview", "db": "ok", "last_run": last_run}
 
     conn.close()
     res = client.get("/healthz")
