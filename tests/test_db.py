@@ -27,6 +27,20 @@ def test_seed_and_rules(tmp_path):
     assert db.list_downloads(conn)[0]["program_name"]
 
 
+def test_every_program_is_crawled_with_its_registration(tmp_path):
+    path = tmp_path / "app.db"
+    conn = db.connect(path)
+    conn.execute("DELETE FROM settings WHERE key LIKE 'registration:%'")  # a DB from before registrations
+    conn = db.connect(path)
+    assert [p["name"] for p in db.programs_to_crawl(conn)] == ["라디오스타", "놀면 뭐하니"]
+
+    last = db.list_programs(conn)[-1]["id"]
+    conn.execute("DELETE FROM programs WHERE id=?", (last,))  # outside the app: its token stays
+    assert db.add_program(conn, "새 프로그램", ["any"]) == last
+    tokens = {p["name"]: p["registration"] for p in db.programs_to_crawl(conn)}
+    assert len(set(tokens.values())) == 3 and "새 프로그램" in tokens
+
+
 def test_program_validation(tmp_path):
     conn = db.connect(tmp_path / "app.db")
     for name, res in [("", []), ("x", ["480p"]), ("라디오스타", [])]:

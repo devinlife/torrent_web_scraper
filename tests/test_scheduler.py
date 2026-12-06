@@ -167,37 +167,47 @@ def test_older_board_pages_are_crawled(tmp_path):
     assert not [u for u in b.urls if "?page=" in u]
 
 
-class EditsProgramsMidCrawl(FakeBrowser):
-    """Runs `edit` while the crawler awaits the detail page, after it matched a program."""
+BOARD = "https://torrentsome268.com/v-4-16"
 
-    def __init__(self, edit):
+
+class EditsProgramsMidCrawl(FakeBrowser):
+    """Runs `edit` once, while the crawler awaits the first fetch of one of `urls`."""
+
+    def __init__(self, edit, urls):
         super().__init__()
-        self.edit = edit
+        self.edit, self.urls_to_edit = edit, urls
 
     async def fetch(self, url, **kw):
-        if url in DETAILS:
-            self.edit()
+        if url in self.urls_to_edit and self.edit:
+            self.edit, edit = None, self.edit
+            edit()
         return await super().fetch(url, **kw)
 
 
-def _crawl_one_site(tmp_path, edit, during="detail"):
-    """Crawls one site whose one match is 놀면 뭐하니, running `edit` while the crawler awaits `during`."""
+def _crawl_one_site(tmp_path, edit, during):
+    """Crawls one site whose one match is 놀면 뭐하니, running `edit` from another connection (as the web app
+    would beside a standalone crawl) while the crawler awaits `during`: the board, the detail page or Transmission."""
     conn = db.connect(tmp_path / "app.db")
     db.update_site(conn, 1, boards=["/v-4-16"])
     for i in (2, 3):
         db.update_site(conn, i, enabled=False)
     noh = next(p["id"] for p in db.list_programs(conn) if p["name"] == "놀면 뭐하니")
     conn.execute("DELETE FROM programs WHERE id > ?", (noh,))  # its id is now the highest, so reusable
-    run_edit = lambda: edit(conn, noh)  # noqa: E731
-    browser = EditsProgramsMidCrawl(run_edit) if during == "detail" else FakeBrowser()
-    add = (lambda m: "added") if during == "detail" else (lambda m: run_edit() or "added")
+    web = db.connect(tmp_path / "app.db")
+    run_edit = lambda: edit(web, noh)  # noqa: E731
+    browser = FakeBrowser() if during == "transmission" else EditsProgramsMidCrawl(
+        run_edit, {BOARD} if during == "board" else DETAILS)
+    add = (lambda m: run_edit() or "added") if during == "transmission" else (lambda m: "added")
     asyncio.run(run_once(conn, browser, add_magnet=add))
     [d] = db.list_downloads(conn)
     assert d["info_hash"] == HASH
     return conn, noh, d
 
 
-@pytest.mark.parametrize("during", ["detail", "transmission"])
+DURING = ["board", "detail", "transmission"]
+
+
+@pytest.mark.parametrize("during", DURING)
 @pytest.mark.parametrize("new_name", ["다른 프로그램", "놀면 뭐하니"])
 def test_download_of_replaced_program_keeps_no_program(tmp_path, monkeypatch, during, new_name):
     from tests.test_views import programs_rows
@@ -212,17 +222,18 @@ def test_download_of_replaced_program_keeps_no_program(tmp_path, monkeypatch, du
     assert '<span class="dim">없음</span>' in programs_rows(conn, monkeypatch)[new_name]
 
 
-@pytest.mark.parametrize("during", ["detail", "transmission"])
+@pytest.mark.parametrize("during", DURING)
 def test_download_of_deleted_program_keeps_no_program(tmp_path, during):
     conn, noh, d = _crawl_one_site(tmp_path, lambda conn, noh: db.delete_program(conn, noh), during)
     assert d["program_id"] is None
 
 
-@pytest.mark.parametrize("during", ["detail", "transmission"])
+@pytest.mark.parametrize("during", DURING)
 def test_download_of_program_edited_mid_crawl_keeps_it(tmp_path, during):
     def edit(conn, noh):
         db.set_program_enabled(conn, noh, False)
         db.set_program_resolution(conn, noh, ["1080p"])
+        db.delete_program(conn, next(p["id"] for p in db.list_programs(conn) if p["id"] != noh))
 
     conn, noh, d = _crawl_one_site(tmp_path, edit, during)
     assert d["program_id"] == noh
