@@ -85,7 +85,7 @@ def programs_rows(conn, monkeypatch) -> dict[str, str]:
     import html
     import re
 
-    rows = get_programs(conn, monkeypatch).text.split("<tbody>", 1)[1].split("<tr")[1:]
+    rows = get_programs(conn, monkeypatch).text.partition("<tbody>")[2].split("<tr")[1:]
     return {html.unescape(re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)[1]): row for row in rows}
 
 
