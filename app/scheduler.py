@@ -35,6 +35,7 @@ async def run_once(conn, browser, *, add_magnet=transmission.add_magnet, dry_run
         return new
 
     try:
+        deletions = db.program_deletions()
         sites, progs = db.list_sites(conn, enabled_only=True), db.list_programs(conn, enabled_only=True)
         if not sites or not progs:
             L("nothing to do (no enabled sites/programs)")
@@ -124,7 +125,7 @@ async def run_once(conn, browser, *, add_magnet=transmission.add_magnet, dry_run
                             tr_down = soft_fail = True
                             continue
                         # the awaits above let the program be deleted, and its id reused, since the match
-                        pid = db.current_program_id(conn, p)
+                        pid = None if db.program_deleted_since(p["id"], deletions) else p["id"]
                         db.add_download(conn, h, pid, ep, title, name)  # recorded for "duplicate" too
                         if res == "added":
                             added += 1

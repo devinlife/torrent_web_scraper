@@ -65,20 +65,21 @@ def test_sites_page_url_changes(tmp_path):
 
 
 def programs_rows(conn, monkeypatch) -> dict[str, str]:
-    """GET /programs rendered at NOW, as program name -> its table row."""
-    import asyncio
-    from types import SimpleNamespace
-    from unittest import mock
+    """The HTML of GET /programs, served at NOW from `conn`, as program name -> its table row."""
+    from fastapi.testclient import TestClient
 
-    from app.main import programs
+    from app import db
+    from app.main import app
+    from app.scheduler import Scheduler
 
     monkeypatch.setitem(templates.env.filters, "dt", lambda v: dt(v, NOW))
     monkeypatch.setitem(templates.env.filters, "ago", lambda v: ago(v, NOW))
-    req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(db=conn)))
-    with mock.patch("app.main.page", lambda req, tpl, **ctx: ctx):
-        ctx = asyncio.run(programs(req))
-    html = templates.get_template("programs.html").render(request=SimpleNamespace(url=SimpleNamespace(path="/programs")), **ctx)
-    return {p["name"]: next(r for r in html.split("<tr")[1:] if f">{p['name']}</td>" in r) for p in ctx["programs"]}
+    monkeypatch.setattr(app.state, "db", conn, raising=False)  # no lifespan: no browser, no scheduler loop
+    monkeypatch.setattr(app.state, "scheduler", Scheduler(conn, None), raising=False)
+    names = [p["name"] for p in db.list_programs(conn)]
+    r = TestClient(app).get("/programs")
+    assert r.status_code == 200
+    return {n: next(row for row in r.text.split("<tr")[1:] if f">{n}</td>" in row) for n in names}
 
 
 def _download(conn, h, pid, ep, at, site="s"):
@@ -126,15 +127,33 @@ def test_programs_page_busy_program_hides_no_other(tmp_path, monkeypatch):
 
 
 def test_programs_page_reads_downloads_once(tmp_path, monkeypatch):
+    import sqlite3
+
     from app import db
 
-    def download_reads(n: int) -> int:
+    def reads(n: int) -> tuple[int, int]:
+        """Statements run by GET /programs with n programs that each have a download: (all, reading downloads)."""
         conn = db.connect(tmp_path / f"{n}.db")
         for i in range(n):
             _download(conn, f"h{i}", db.add_program(conn, f"p{i}", ["any"]), "E1", "2026-10-18T19:00:00")
-        reads = []
-        conn.set_trace_callback(lambda sql: reads.append(sql) if "downloads" in sql.lower() else None)
-        programs_rows(conn, monkeypatch)
-        return len(reads)
+        counts, prepared_read = [0, 0], [False]
 
-    assert download_reads(1) == download_reads(6)
+        def authorize(action, table, *_):  # runs while a statement is prepared, before it runs and is traced
+            if action == sqlite3.SQLITE_READ and table == "downloads":
+                prepared_read[0] = True
+            return sqlite3.SQLITE_OK
+
+        def trace(_sql):
+            counts[0] += 1
+            counts[1] += prepared_read[0]
+            prepared_read[0] = False
+
+        conn.set_authorizer(authorize)
+        conn.set_trace_callback(trace)
+        programs_rows(conn, monkeypatch)
+        conn.set_trace_callback(None)
+        conn.set_authorizer(None)
+        return counts[0], counts[1]
+
+    one, six = reads(1), reads(6)
+    assert one == six and one[1] == 1

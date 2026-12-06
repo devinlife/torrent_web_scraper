@@ -180,37 +180,49 @@ class EditsProgramsMidCrawl(FakeBrowser):
         return await super().fetch(url, **kw)
 
 
-def _crawl_one_site(tmp_path, edit):
+def _crawl_one_site(tmp_path, edit, during="detail"):
+    """Crawls one site whose one match is 놀면 뭐하니, running `edit` while the crawler awaits `during`."""
     conn = db.connect(tmp_path / "app.db")
     db.update_site(conn, 1, boards=["/v-4-16"])
     for i in (2, 3):
         db.update_site(conn, i, enabled=False)
     noh = next(p["id"] for p in db.list_programs(conn) if p["name"] == "놀면 뭐하니")
     conn.execute("DELETE FROM programs WHERE id > ?", (noh,))  # its id is now the highest, so reusable
-    asyncio.run(run_once(conn, EditsProgramsMidCrawl(lambda: edit(conn, noh)), add_magnet=lambda m: "added"))
+    run_edit = lambda: edit(conn, noh)  # noqa: E731
+    browser = EditsProgramsMidCrawl(run_edit) if during == "detail" else FakeBrowser()
+    add = (lambda m: "added") if during == "detail" else (lambda m: run_edit() or "added")
+    asyncio.run(run_once(conn, browser, add_magnet=add))
     [d] = db.list_downloads(conn)
     assert d["info_hash"] == HASH
     return conn, noh, d
 
 
-def test_download_of_replaced_program_keeps_no_program(tmp_path, monkeypatch):
+@pytest.mark.parametrize("during", ["detail", "transmission"])
+@pytest.mark.parametrize("new_name", ["다른 프로그램", "놀면 뭐하니"])
+def test_download_of_replaced_program_keeps_no_program(tmp_path, monkeypatch, during, new_name):
     from tests.test_views import programs_rows
 
     def replace(conn, noh):
         db.delete_program(conn, noh)
-        assert db.add_program(conn, "다른 프로그램", ["any"]) == noh
+        assert db.add_program(conn, new_name, ["any"]) == noh
 
-    conn, noh, d = _crawl_one_site(tmp_path, replace)
+    conn, noh, d = _crawl_one_site(tmp_path, replace, during)
     assert d["program_id"] is None
     assert db.latest_download_per_program(conn) == {}
-    assert '<span class="dim">없음</span>' in programs_rows(conn, monkeypatch)["다른 프로그램"]
+    assert '<span class="dim">없음</span>' in programs_rows(conn, monkeypatch)[new_name]
 
 
-def test_download_of_deleted_program_keeps_no_program(tmp_path):
-    conn, noh, d = _crawl_one_site(tmp_path, lambda conn, noh: db.delete_program(conn, noh))
+@pytest.mark.parametrize("during", ["detail", "transmission"])
+def test_download_of_deleted_program_keeps_no_program(tmp_path, during):
+    conn, noh, d = _crawl_one_site(tmp_path, lambda conn, noh: db.delete_program(conn, noh), during)
     assert d["program_id"] is None
 
 
-def test_download_of_program_switched_off_mid_crawl_keeps_it(tmp_path):
-    conn, noh, d = _crawl_one_site(tmp_path, lambda conn, noh: db.set_program_enabled(conn, noh, False))
+@pytest.mark.parametrize("during", ["detail", "transmission"])
+def test_download_of_program_edited_mid_crawl_keeps_it(tmp_path, during):
+    def edit(conn, noh):
+        db.set_program_enabled(conn, noh, False)
+        db.set_program_resolution(conn, noh, ["1080p"])
+
+    conn, noh, d = _crawl_one_site(tmp_path, edit, during)
     assert d["program_id"] == noh

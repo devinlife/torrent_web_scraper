@@ -155,8 +155,23 @@ def set_program_enabled(conn, id: int, enabled: bool) -> None:
     conn.execute("UPDATE programs SET enabled=? WHERE id=?", (int(enabled), id))
 
 
+# Ids of programs deleted by this process, in order. Program ids are reused (no AUTOINCREMENT) and so are
+# names, so only this tells a crawl that a program it matched was deleted and maybe registered again since.
+_deleted_programs: list[int] = []
+
+
 def delete_program(conn, id: int) -> None:
     conn.execute("DELETE FROM programs WHERE id=?", (id,))
+    _deleted_programs.append(id)
+
+
+def program_deletions() -> int:
+    """A mark for program_deleted_since()."""
+    return len(_deleted_programs)
+
+
+def program_deleted_since(id: int, mark: int) -> bool:
+    return id in _deleted_programs[mark:]
 
 
 # sites
@@ -244,12 +259,6 @@ def download_exists(conn, info_hash: str) -> bool:
 def episode_exists(conn, program_id: int, episode: str) -> bool:
     return conn.execute("SELECT 1 FROM downloads WHERE program_id=? AND episode=?",
                         (program_id, episode)).fetchone() is not None
-
-
-def current_program_id(conn, program: dict) -> int | None:
-    """The program's id while it still names that program (names are unique and never change); else None."""
-    row = conn.execute("SELECT id FROM programs WHERE id=? AND name=?", (program["id"], program["name"])).fetchone()
-    return row[0] if row else None
 
 
 def add_download(conn, info_hash: str, program_id: int | None, episode: str | None, title: str, site: str) -> bool:
