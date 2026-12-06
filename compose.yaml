@@ -14,3 +14,9 @@ services:
     init: true
     shm_size: 1gb
     restart: unless-stopped
+    healthcheck: # unhealthy after /healthz fails 3 times in a row (app down or DB read failing); a failed crawl stays healthy. No proxy: only the local app counts
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.build_opener(u.ProxyHandler({})).open('http://127.0.0.1:8080/healthz', timeout=3)"]
+      interval: 1m
+      timeout: 5s
+      retries: 3
+      start_period: 60s

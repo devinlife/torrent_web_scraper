@@ -232,6 +232,11 @@ def list_runs(conn, limit: int = 20) -> list[dict]:
     return _all(conn, "SELECT * FROM runs ORDER BY id DESC LIMIT ?", limit)
 
 
+def latest_run(conn) -> dict | None:
+    """id, status and started of the newest run; the health probe reads no more than that."""
+    return _one(conn, "SELECT id, status, started FROM runs ORDER BY id DESC LIMIT 1")
+
+
 def get_run(conn, id: int) -> dict | None:
     return _one(conn, "SELECT * FROM runs WHERE id=?", id)
 

@@ -61,7 +61,7 @@ Pi(Raspbian 10, armv7)에서는 최신 도구를 쓸 수 없다. 그래서 크�
 | `restart` | 컨테이너를 재시작한다(재빌드 없음) |
 | `reset` | 내리고 DB를 지운 뒤 다시 띄운다. 시드 데이터로 새로 시작한다. prod는 `prod`를 입력해야 진행한다 |
 | `logs` | 로그를 따라 본다 |
-| `ps` | 컨테이너 상태를 본다 |
+| `ps` | 컨테이너 상태를 본다. prod의 healthcheck는 `/healthz`를 1분 간격으로 보고, 응답이 없거나 503이 3번 연달아 나오면 `unhealthy`로 나온다. preview는 `/healthz`와 대시보드(`/`)를 함께 본다 |
 | `dry-run` | 크롤링을 한 번 실행하고 로그를 출력한다. Transmission 추가와 URL 변경은 하지 않는다 |
 | `url` | 실제 접속 URL 한 줄만 출력한다. 떠 있지 않으면 0이 아닌 종료 코드로 끝난다 |
 | `list` | preview 전용. 모든 worktree의 preview를 프로젝트, 상태, URL, 폴더와 함께 보여 준다 |

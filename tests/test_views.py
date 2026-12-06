@@ -1,3 +1,4 @@
+import sqlite3
 from datetime import datetime
 
 from app.views import ago, dt, dur, logmark, templates
@@ -62,3 +63,44 @@ def test_sites_page_url_changes(tmp_path):
     html = templates.get_template("sites.html").render(request=SimpleNamespace(url=SimpleNamespace(path="/sites")), **ctx)
     assert html.count("URL 자동 변경 8건") == 1 and "x6.com → x7.com · 리다이렉트" in html and html.count("→ x") == 5
     assert "자동 변경됨" in html
+
+
+def test_healthz(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import config, db
+    from app.main import app
+
+    monkeypatch.setattr(config, "APP_ENV", "preview")
+    conn = db.connect(tmp_path / "app.db")
+    monkeypatch.setattr(app.state, "db", conn, raising=False)
+    client = TestClient(app)  # no `with`: the lifespan would start the browser and the scheduler
+
+    res = client.get("/healthz")
+    assert res.status_code == 200
+    assert res.json() == {"ok": True, "env": "preview", "db": "ok", "last_run": None}
+
+    old, new = db.create_run(conn), db.create_run(conn)
+    db.finish_run(conn, new, "error", 0, 0, "site down")  # a failed crawl is not a failed container
+    db.finish_run(conn, old, "ok", 1, 1, "")
+    conn.execute("UPDATE runs SET started=? WHERE id=?", ("2026-12-01T10:00:00", new))
+    statements, last_run = [], {"id": new, "status": "error", "started": "2026-12-01T10:00:00"}
+
+    def deny_run_details(action, table, column, *_):  # the crawl log grows with every run
+        unused = action == sqlite3.SQLITE_READ and table == "runs" and column not in last_run
+        return sqlite3.SQLITE_DENY if unused else sqlite3.SQLITE_OK
+
+    conn.set_trace_callback(statements.append)
+    conn.set_authorizer(deny_run_details)
+    res = client.get("/healthz")
+    conn.set_authorizer(None)
+    conn.set_trace_callback(None)
+    assert len(statements) == 1  # the probe polls forever: one light query per request
+    assert res.status_code == 200
+    assert res.json() == {"ok": True, "env": "preview", "db": "ok", "last_run": last_run}
+
+    conn.close()
+    res = client.get("/healthz")
+    assert res.status_code == 503
+    assert res.json() == {"ok": False, "env": "preview", "db": "error"}  # no path or error text leaks
+
