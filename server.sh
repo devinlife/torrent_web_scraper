@@ -54,7 +54,8 @@ case "${2-}" in
   up)
     mkdir -p "$data"
     dc "${up[@]}"
-    echo "$env: $(url)"
+    u=$(url)
+    echo "$env: $u"
     ;;
   down) if [[ $env == preview ]]; then dc down --rmi local; else dc down; fi ;;
   restart) dc restart ;;
@@ -68,7 +69,8 @@ case "${2-}" in
     rm -f "$data"/app.db "$data"/app.db-wal "$data"/app.db-shm
     mkdir -p "$data"
     dc "${up[@]}"
-    echo "$env: $(url) (DB 초기화)"
+    u=$(url)
+    echo "$env: $u (DB 초기화)"
     ;;
   logs) dc logs -f ;;
   ps) dc ps ;;
