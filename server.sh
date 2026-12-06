@@ -49,12 +49,23 @@ url() {
   hp=$(dc port scraper 8080 2>/dev/null) && [[ -n $hp ]] || { echo "$env: 떠 있지 않다." >&2; return 1; }
   echo "http://$hp"
 }
+# preview의 healthcheck는 /healthz만 본다. URL을 주기 전에 대시보드(/)도 응답하는지 확인한다(최대 약 20초).
+ready_url() {
+  local u
+  u=$(url)
+  if [[ $env == preview ]] && ! curl -fsS --noproxy '*' --retry 10 --retry-delay 2 --retry-all-errors -o /dev/null "$u/"; then
+    echo "$env: 웹 UI(/)가 응답하지 않는다. ./server.sh preview logs로 확인한다." >&2
+    return 1
+  fi
+  echo "$u"
+}
 
 case "${2-}" in
   up)
     mkdir -p "$data"
     dc "${up[@]}"
-    echo "$env: $(url)"
+    u=$(ready_url)
+    echo "$env: $u"
     ;;
   down) if [[ $env == preview ]]; then dc down --rmi local; else dc down; fi ;;
   restart) dc restart ;;
@@ -68,7 +79,8 @@ case "${2-}" in
     rm -f "$data"/app.db "$data"/app.db-wal "$data"/app.db-shm
     mkdir -p "$data"
     dc "${up[@]}"
-    echo "$env: $(url) (DB 초기화)"
+    u=$(ready_url)
+    echo "$env: $u (DB 초기화)"
     ;;
   logs) dc logs -f ;;
   ps) dc ps ;;
