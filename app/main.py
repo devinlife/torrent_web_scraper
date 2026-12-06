@@ -1,16 +1,19 @@
 """FastAPI app: lifespan wiring and the plain-HTML screens."""
 import asyncio
 import logging
+import sqlite3
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 
 from http import HTTPStatus
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import config, db, doctor
@@ -83,6 +86,39 @@ def shell(request: Request) -> dict:
 
 
 templates.context_processors.append(shell)
+
+
+class LastRun(BaseModel):
+    id: int
+    status: str
+    started: str
+
+
+class Health(BaseModel):
+    ok: Literal[True]
+    env: str
+    db: Literal["ok"]
+    last_run: LastRun | None
+
+
+class Unhealthy(BaseModel):
+    ok: Literal[False]
+    env: str
+    db: Literal["error"]
+
+
+DB_UNAVAILABLE = HTTPStatus.SERVICE_UNAVAILABLE
+
+
+@app.get("/healthz", response_model=Health, responses={DB_UNAVAILABLE: {"model": Unhealthy}})
+async def healthz(request: Request):
+    """Liveness for the compose healthcheck: one light DB query. A failed last run is still healthy."""
+    try:
+        last_run = db.latest_run(request.app.state.db)
+    except sqlite3.Error:
+        return JSONResponse(Unhealthy(ok=False, env=config.APP_ENV, db="error").model_dump(),
+                            status_code=DB_UNAVAILABLE)
+    return {"ok": True, "env": config.APP_ENV, "db": "ok", "last_run": last_run}
 
 
 # dashboard

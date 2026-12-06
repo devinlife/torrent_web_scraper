@@ -11,10 +11,11 @@ Archon은 Docker 없이 이 Mac(Mac Studio)에 직접 설치했다. 비밀값은
 | Archon CLI v0.18.0 | `~/.local/bin/archon` (설치 스크립트가 체크섬을 확인) |
 | 프로바이더 플러그인 | `claude`, `codex` (`archon provider add`). Claude Code와 Codex CLI 자체는 fnm 기본 Node의 npm 전역 설치(`~/.local/share/fnm/aliases/default/bin/`)를 쓴다. `codex`는 `#!/usr/bin/env node` 런처라 Archon 프로세스의 `PATH`에 이 폴더가 있어야 한다 |
 | forge 플러그인 | `coleam00/Archon/plugins/forge-github@v0.18.0` (`~/.archon/plugins/`) |
-| 설치 전역 env | `~/.archon/.env` (권한 600): `CLAUDE_CODE_OAUTH_TOKEN`, `GH_TOKEN`, `HOST=127.0.0.1`, `WEB_UI_ORIGIN`, `ARCHON_TRIGGER_HOST=watson-mac`, `ARCHON_TELEMETRY_DISABLED=1` |
+| 설치 전역 env | `~/.archon/.env` (권한 600): `CLAUDE_CODE_OAUTH_TOKEN`, `GH_TOKEN`, `HOST=127.0.0.1`, `PORT=3091`, `WEB_UI_ORIGIN=http://localhost:3091`, `ARCHON_TRIGGER_HOST=watson-mac`, `ARCHON_TELEMETRY_DISABLED=1` |
 | 설치 전역 설정 | `~/.archon/config.yaml`: 기본 assistant, Claude `settingSources`, 두 CLI 경로, 동시 실행 수, 모델 별칭 |
 | 상태와 작업 공간 | `~/.archon/archon.db`(SQLite), `~/.archon/workspaces/devinlife/torrent_web_scraper/`(worktree, 산출물, 로그) |
 | 전용 체크아웃 | `~/archon-factory/torrent_web_scraper` (Archon 프로젝트로 등록. 사람이 작업하는 체크아웃과 따로 둔다) |
+| 브라우저 도구 | `agent-browser` 0.45.0. fnm 기본 Node에 npm 전역 설치(`~/.local/share/fnm/aliases/default/bin/agent-browser`)라 launchd 작업의 `PATH`에도 보인다. 자체 Chromium 내려받기는 이 네트워크에서 시간 초과라 시스템 Google Chrome으로 돈다(`agent-browser doctor`의 실행 시험 통과). 리뷰의 UX 렌즈와 버그 재현이 쓴다. `playwright-cli`가 설치되면 그쪽이 우선한다 |
 | Codex 로그인 | `~/.codex/auth.json`의 ChatGPT 로그인을 그대로 쓴다. Archon에 복사하지 않았다 |
 
 `GH_TOKEN`은 이 리포만 다루는 fine-grained PAT(`devinlife`)다. 권한은 Contents·Pull requests·Issues·Actions 쓰기, Commit statuses·Metadata 읽기. `workflow` 권한이 없으므로 팩은 `.github/workflows/`를 바꾸는 push를 하지 못한다.
@@ -25,7 +26,10 @@ Archon은 Docker 없이 이 Mac(Mac Studio)에 직접 설치했다. 비밀값은
 |---|---|
 | `.archon/packs/sdlc.yaml` | 팩 설정(아래 결정 표) |
 | `.archon/sdlc/policy/maintainers.json` | `["devinlife"]`. 이 목록의 이슈만 트리아지하고, 이 계정의 리뷰 판정만 머지 게이트가 믿는다 |
-| `.archon/sdlc/policy/ui-check.md` | 리뷰가 웹 UI를 띄울 때의 이 프로젝트 규칙(임시 `DATA_DIR`, 크롤링 막기, 빈 자격 증명) |
+| `.archon/sdlc/policy/review-lens.md` | 리뷰 렌즈 규칙. 차단은 결함·계약·불변 조건·거짓 주장에만 한다. drift guard 테스트와 새 테스트 기반 시설은 차단하지 않는다. 고치는 쪽이 이슈보다 크면 차단 대신 discovery. 이미 있던 동작은 discovery |
+| `.archon/sdlc/policy/rulings.md` | 메인테이너 판정 모음(#9, #13). 새 의존성은 이슈가 요구할 때만 |
+| `.archon/sdlc/policy/build.md` | 팩이 스스로 올린 이슈(본문이 `<!-- archon-discovery`로 시작하거나 split이 만든 것)는 첫 빌드 전에 메인테이너에게 묻는다. 손으로 쓴 이슈는 그대로 빌드한다 |
+| `.archon/sdlc/policy/ui-check.md` | 리뷰가 웹 UI를 띄울 때의 이 프로젝트 규칙(임시 `DATA_DIR`, 크롤링 막기, 빈 자격 증명). app·템플릿 변경은 uvicorn, `Dockerfile`·compose·`.dockerignore`·`server.sh` 변경은 worktree별 `./server.sh preview`(첫 빌드 약 21분, 캐시 있으면 약 7초) |
 | `.archon/config.yaml` | 새 worktree에서 `uv sync --frozen` |
 | `.github/workflows/ci.yml` | pull request와 main push에서 `uv run pytest -q`. 머지 게이트가 이 체크를 본다 |
 | `.github/ISSUE_TEMPLATE/work.md` | 작업 계약 이슈 템플릿 |
@@ -41,11 +45,12 @@ Archon은 Docker 없이 이 Mac(Mac Studio)에 직접 설치했다. 비밀값은
 | Codex는 호스트 ChatGPT 로그인 | `ARCHON_CODEX_*` 토큰 복사는 Docker 전용이다. 호스트에서는 `~/.codex` 로그인을 Codex가 직접 읽는다 | [Authenticate Codex](https://archon.diy/getting-started/ai-assistants/#authenticate-codex) |
 | Claude `settingSources: [project]` | 개인 `~/.claude`의 플러그인·훅·스킬이 에이전트 run에 섞이지 않게 한다. 리포의 `.claude/`와 `CLAUDE.md`만 읽는다 | [Claude settingSources](https://archon.diy/reference/configuration/#claude-settingsources) |
 | 두 CLI 경로를 fnm 기본 별칭으로 고정 | 셸의 fnm 경로(`fnm_multishells/<pid>`)는 셸이 끝나면 사라진다. launchd 작업도 같은 경로를 찾아야 한다 | [Binary path configuration](https://archon.diy/getting-started/ai-assistants/#binary-path-configuration-compiled-binaries-only) |
-| 동시 실행: 전체 4, build 2, intake 2 | 한 대의 Mac에서 빌드마다 worktree와 테스트, 리뷰 세션이 돈다. 팩 기본값 10은 이 기계에 많다 | [Run limit](https://archon.diy/reference/configuration/#run-limit) |
+| 동시 실행: 전체 6, build 3, intake 2 | 한 대의 Mac에서 빌드마다 worktree와 테스트, 리뷰 세션이 돈다. 팩 기본값 10은 이 기계에 많다. 파일럿에서 build 2칸일 때 이슈 하나가 긴 리뷰 루프 둘 뒤에서 85분 기다려 4/2/2에서 올렸다 | [Run limit](https://archon.diy/reference/configuration/#run-limit) |
 | 전용 체크아웃을 등록 | 같은 remote의 두 번째 clone은 등록이 거부되고, `worktree.*` 설정은 등록된 체크아웃에서 읽는다. 사람이 쓰는 체크아웃과 섞이지 않게 따로 둔다 | [project add](https://archon.diy/reference/cli/#project-add) |
 | `ci: forge` | GitHub Actions의 초록 체크를 머지 게이트가 믿는다. `none`은 에이전트의 검증 보고를 믿는 것이라 CI보다 약하다 | [Choose the pack settings](https://github.com/coleam00/Archon/blob/v0.18.0/.archon/workflows/sdlc/README.md#6-choose-the-pack-settings) |
 | `build_lane: auto`, `merge_lane: manual` | 빌드는 알아서 돌고, 머지는 사람이 그 head에서 승인해야 한다. 자동 머지는 운영이 익숙해진 뒤 연다 | 같은 곳 |
 | `protected_paths: .archon/**,.github/workflows/**` | 팩 설정·정책과 CI를 바꾸는 PR은 lane과 상관없이 사람이 승인한다 | 같은 곳 |
+| `@pr-prepare` = `claude/opus` | sonnet에서는 PR 준비 단계가 이어 갈 PR 번호를 8번 중 2번 빠뜨려 `pr__publish`가 "the caller named pull request N to continue, but prepare declared none"으로 실패했다. 실패한 run은 `archon workflow run archon-build-queue --supersedes <run-id> --detach`로 다시 건다(`--detach` 없이는 포그라운드로 돈다) | 이 리포의 파일럿 |
 | 리뷰는 Codex(`@reviewer` = `codex/gpt-6.2-sol`) | 만드는 쪽(Claude)과 다른 모델이 리뷰해야 같은 맹점을 공유하지 않는다. 모델은 팩 관리자들의 벤치 결과(recommended.yaml)를 따랐고 이 계정에서 호출되는 것을 확인했다 | [Policy and models](https://archon.diy/guides/sdlc-operations/#policy-and-models) |
 | 웹훅 대신 observe 폴링 | 이 Mac은 공인 주소가 없다. 터널을 열지 않고 Archon이 forge를 주기적으로 읽어 새 이슈, 라벨, 체크 대기를 처리한다 | [Without a webhook](https://archon.diy/guides/workflow-triggers/#without-a-webhook) |
 
@@ -85,8 +90,10 @@ archon workflow respond <run-id> <선택> "이유"                          # �
 ## 콘솔
 
 ```sh
-archon serve        # http://localhost:3090, 127.0.0.1에만 열린다(HOST)
+archon serve        # http://localhost:3091, 127.0.0.1에만 열린다(HOST)
 ```
+
+3090은 별개의 archon-playground 컨테이너가 쓰므로 `~/.archon/.env`에서 `PORT=3091`, `WEB_UI_ORIGIN=http://localhost:3091`로 옮겼다. 전용 체크아웃에서 위 `PATH`로 `nohup archon serve > ~/.archon/serve.log 2>&1 &`로 띄웠다. launchd 작업이 아니라서 재부팅하면 다시 띄워야 한다(팩 자체는 콘솔 없이 돈다).
 
 처음 실행할 때 서버 실행 파일과 웹 UI를 내려받아 `~/.archon/server/`, `~/.archon/web-dist/`에 둔다.
 
@@ -225,3 +232,11 @@ archon trigger schedule status --config <바인딩 파일>   # 타이머의 마�
 1. wake 작업은 실행 파일이 바뀐 것을 보고 스스로 끝나며(종료 코드 75) 새 버전으로 다시 뜬다. 다른 작업은 같은 경로를 실행하므로 그대로 둔다. CHANGELOG가 작업을 다시 걸라고 하면 위 `PATH`를 `export`한 셸에서 `remove` 뒤 `install`한다. wake 작업은 `ARCHON_WEBHOOK_SOURCES=/Users/watson/.archon/sources/github.json archon workflow wake schedule install`로 건다.
 2. 팩의 바인딩 선언이 바뀌었으면 전용 체크아웃에서 위 `pack bindings` 명령에 `--force`를 붙여 다시 만든다. run 종료·답변 파일은 `archon trigger add`로 다시 넣는다(같은 이름은 덮어쓴다). 새로 생긴 파일은 추가하고, 없어진 파일은 `~/.archon/triggers/`에서 지운다. 이벤트 바인딩 객체는 소스 파일에 다시 옮긴다. 타이머 주기가 바뀌었으면 그 타이머를 `remove` 뒤 `install`한다.
 3. `archon trigger check`에 문제가 없는지 본다.
+
+## 운영하며 정한 것
+
+- 수렴하지 않는 리뷰 루프는 계속 돌리지 않고 범위 질문에 빼는 쪽(subtract)으로 답해 끊는다.
+- discoveries는 머지 뒤에 이슈를 올리고, 그 이슈는 `archon workflow attention`에서 빌드 여부 답을 기다린다(`build.md`).
+- 취소된 run의 draft PR은 열린 채 남는다. 빌드하기로 하면 이어 가고, 이슈를 거절하면 닫는다.
+- 실패한 run의 worktree는 살려 둔다. 예약 작업은 머지된 것만 지우므로 `archon isolation cleanup [days]`로 정리한다.
+- 정책 파일은 run이 시작할 때 그 run의 체크아웃에서 읽는다. run 도중 머지된 정책은 다음 run부터 적용된다.
