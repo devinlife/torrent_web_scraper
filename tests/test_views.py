@@ -64,11 +64,10 @@ def test_sites_page_url_changes(tmp_path):
     assert "자동 변경됨" in html
 
 
-def programs_rows(conn, monkeypatch) -> dict[str, str]:
-    """The HTML of GET /programs, served at NOW from `conn`, as program name -> its table row."""
+def get_programs(conn, monkeypatch):
+    """GET /programs, served at NOW from `conn`."""
     from fastapi.testclient import TestClient
 
-    from app import db
     from app.main import app
     from app.scheduler import Scheduler
 
@@ -76,10 +75,18 @@ def programs_rows(conn, monkeypatch) -> dict[str, str]:
     monkeypatch.setitem(templates.env.filters, "ago", lambda v: ago(v, NOW))
     monkeypatch.setattr(app.state, "db", conn, raising=False)  # no lifespan: no browser, no scheduler loop
     monkeypatch.setattr(app.state, "scheduler", Scheduler(conn, None), raising=False)
-    names = [p["name"] for p in db.list_programs(conn)]
     r = TestClient(app).get("/programs")
     assert r.status_code == 200
-    return {n: next(row for row in r.text.split("<tr")[1:] if f">{n}</td>" in row) for n in names}
+    return r
+
+
+def programs_rows(conn, monkeypatch) -> dict[str, str]:
+    """The HTML of GET /programs as program name -> its table row."""
+    from markupsafe import escape
+
+    r = get_programs(conn, monkeypatch)
+    return {p["name"]: next(row for row in r.text.split("<tr")[1:] if f">{escape(p['name'])}</td>" in row)
+            for p in r.context["programs"]}
 
 
 def _download(conn, h, pid, ep, at, site="s"):
@@ -133,9 +140,13 @@ def test_programs_page_reads_downloads_once(tmp_path, monkeypatch):
 
     def reads(n: int) -> tuple[int, int]:
         """Statements run by GET /programs with n programs that each have a download: (all, reading downloads)."""
-        conn = db.connect(tmp_path / f"{n}.db")
+        path = tmp_path / f"{n}.db"
+        conn = db.connect(path)
         for i in range(n):
             _download(conn, f"h{i}", db.add_program(conn, f"p{i}", ["any"]), "E1", "2026-10-18T19:00:00")
+        # no statement cache: every run of a statement is prepared again, so the authorizer sees repeats too
+        conn = sqlite3.connect(path, isolation_level=None, check_same_thread=False, cached_statements=0)
+        conn.row_factory = sqlite3.Row
         counts, prepared_read = [0, 0], [False]
 
         def authorize(action, table, *_):  # runs while a statement is prepared, before it runs and is traced
@@ -150,10 +161,9 @@ def test_programs_page_reads_downloads_once(tmp_path, monkeypatch):
 
         conn.set_authorizer(authorize)
         conn.set_trace_callback(trace)
-        programs_rows(conn, monkeypatch)
-        conn.set_trace_callback(None)
-        conn.set_authorizer(None)
+        get_programs(conn, monkeypatch)
         return counts[0], counts[1]
 
     one, six = reads(1), reads(6)
     assert one == six and one[1] == 1
+
