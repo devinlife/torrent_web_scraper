@@ -1,5 +1,6 @@
 import sqlite3
 from datetime import datetime
+from unittest.mock import Mock
 
 import pytest
 
@@ -117,8 +118,9 @@ def test_prune_downloads(tmp_path):
 
 
 def test_prune_runs_by_start_time(tmp_path, monkeypatch):
-    clock = [datetime(2026, 1, 1, 11, 59, 59)]
-    monkeypatch.setattr(db, "datetime", type("Clock", (datetime,), {"now": classmethod(lambda cls: clock[0])}))
+    clock = Mock(spec=datetime)
+    clock.now.return_value = datetime(2026, 1, 1, 11, 59, 59)
+    monkeypatch.setattr(db, "datetime", clock)
     conn = db.connect(tmp_path / "app.db")
     for status in ("ok", "error", "partial"):
         db.finish_run(conn, db.create_run(conn), status, 0, 0, "")
@@ -129,7 +131,7 @@ def test_prune_runs_by_start_time(tmp_path, monkeypatch):
     at_cutoff, after_cutoff = db.create_run(conn), db.create_run(conn)
     for rid, started in ((at_cutoff, "2026-01-01T12:00:00"), (after_cutoff, "2026-01-01T12:00:01")):
         conn.execute("UPDATE runs SET started=?, status='ok' WHERE id=?", (started, rid))
-    clock[0] = datetime(2026, 1, 31, 12, 0, 0)
+    clock.now.return_value = datetime(2026, 1, 31, 12, 0, 0)
     db.finish_run(conn, finished_late, "ok", 0, 0, "")
     assert db.prune_runs(conn, keep=own) == 4
     assert {r["id"] for r in db.list_runs(conn)} == {running, own, at_cutoff, after_cutoff}
