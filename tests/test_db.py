@@ -133,6 +133,7 @@ def test_prune_runs_by_start_time(tmp_path, monkeypatch):
     db.finish_run(conn, finished_late, "ok", 0, 0, "")
     assert db.prune_runs(conn, keep=own) == 4
     assert {r["id"] for r in db.list_runs(conn)} == {running, own, at_cutoff, after_cutoff}
+    assert db.prune_runs(conn, 31) == 0
     assert db.prune_runs(conn, 30) == 1
     assert db.prune_runs(conn) == 0
     assert {r["id"] for r in db.list_runs(conn)} == {running, at_cutoff, after_cutoff}

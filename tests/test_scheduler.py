@@ -174,26 +174,25 @@ def test_run_once_prunes_old_runs_unless_dry_run(tmp_path, dry_run):
     month_ago = (datetime.now() - timedelta(days=31)).isoformat(timespec="seconds")
     old = [db.create_run(conn) for _ in range(2)]
     conn.execute("UPDATE runs SET started=?, status='ok'", (month_ago,))
-
-    class AgingBrowser(FakeBrowser):  # the current crawl outlives the cutoff and another opener ends its row
-        async def fetch(self, url, **kw):
-            conn.execute("UPDATE runs SET started=?, status='error' WHERE id=(SELECT MAX(id) FROM runs)", (month_ago,))
-            return await super().fetch(url, **kw)
-
-    run = db.get_run(conn, asyncio.run(run_once(conn, AgingBrowser(), dry_run=dry_run, add_magnet=lambda m: "added")))
+    run = db.get_run(conn, asyncio.run(run_once(conn, FakeBrowser(), dry_run=dry_run, add_magnet=lambda m: "added")))
     assert run is not None and "done:" in run["log"]
     assert all((db.get_run(conn, i) is None) is not dry_run for i in old)
     assert ("pruned 2 runs older than 30 days" in run["log"]) is not dry_run
 
 
 def test_run_once_finishes_when_prune_fails(tmp_path, monkeypatch):
-    def fail(*a, **kw):
+    kept = []
+
+    def fail(conn, keep=None):
+        kept.append(keep)
         raise sqlite3.OperationalError("disk I/O error injected")
     monkeypatch.setattr(db, "prune_runs", fail)
     conn = db.connect(tmp_path / "app.db")
     db.update_site(conn, 1, boards=["/v-4-16"])
     db.update_site(conn, 2, enabled=False)
     db.update_site(conn, 3, enabled=False)
-    run = db.get_run(conn, asyncio.run(run_once(conn, FakeBrowser(), add_magnet=lambda m: "added")))
+    rid = asyncio.run(run_once(conn, FakeBrowser(), add_magnet=lambda m: "added"))
+    run = db.get_run(conn, rid)
+    assert kept == [rid]
     assert (run["status"], run["added"]) == ("ok", 1)
     assert "disk I/O error injected" in run["log"]
