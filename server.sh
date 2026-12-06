@@ -54,8 +54,7 @@ case "${2-}" in
   up)
     mkdir -p "$data"
     dc "${up[@]}"
-    addr=$(url)  # a bare assignment keeps url's exit status, so set -e stops before a blank URL is printed
-    echo "$env: $addr"
+    echo "$env: $(url)"
     ;;
   down) if [[ $env == preview ]]; then dc down --rmi local; else dc down; fi ;;
   restart) dc restart ;;
@@ -69,8 +68,7 @@ case "${2-}" in
     rm -f "$data"/app.db "$data"/app.db-wal "$data"/app.db-shm
     mkdir -p "$data"
     dc "${up[@]}"
-    addr=$(url)
-    echo "$env: $addr (DB 초기화)"
+    echo "$env: $(url) (DB 초기화)"
     ;;
   logs) dc logs -f ;;
   ps) dc ps ;;

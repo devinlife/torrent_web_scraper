@@ -5,7 +5,7 @@
 ## 1. 원칙
 
 - 개인용 프로젝트. 단일 프로세스, 단일 사용자, LAN 내부. 과설계 금지.
-- 표준 라이브러리 우선. 이미 설치된 의존성(fastapi, jinja2, playwright, claude-agent-sdk, uvicorn, python-multipart) 외 **새 의존성 추가 금지**. dev 의존성은 테스트 러너 `pytest`와 테스트가 compose 파일을 읽는 `pyyaml`뿐이고, 이미지에는 들어가지 않는다.
+- 표준 라이브러리 우선. 이미 설치된 의존성(fastapi, jinja2, playwright, claude-agent-sdk, uvicorn, python-multipart) 외 **새 의존성 추가 금지**. 테스트 러너는 `pytest`를 dev 의존성으로만 허용한다.
 - 추상화는 구현이 둘 이상일 때만. 인터페이스/베이스클래스/팩토리/플러그인 레지스트리 금지. 사이트별 전용 파서 금지(플랜 10절).
 - 의도적으로 자른 모서리는 `# ponytail:` 주석으로 한계와 업그레이드 경로를 남긴다.
 - 모든 파일은 `app/` 아래 평면 모듈. 서브패키지는 `templates/`만.

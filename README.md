@@ -164,7 +164,7 @@ curl -fsS "$URL/"
 
 ```sh
 uv sync
-uv run pytest -q          # 외부 네트워크 없이 fixture로 테스트(healthcheck 테스트는 127.0.0.1 포트를 연다)
+uv run pytest -q          # 네트워크 없이 fixture로 테스트
 ./server.sh dev up        # 코드 수정은 ./app 저장만으로 반영된다
 ./server.sh dev logs
 ```

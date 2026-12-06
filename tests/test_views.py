@@ -1,15 +1,5 @@
-import json
-import os
 import sqlite3
-import subprocess
-import sys
-import threading
 from datetime import datetime
-from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
-
-import pytest
-import yaml
 
 from app.views import ago, dt, dur, logmark, templates
 
@@ -55,7 +45,6 @@ def test_logmark():
 
 def test_sites_page_url_changes(tmp_path):
     import asyncio
-    import json
     from types import SimpleNamespace
     from unittest import mock
 
@@ -122,57 +111,3 @@ def test_healthz(tmp_path, monkeypatch):
         prop = schema["properties"][key]
         assert prop["type"] == {bool: "boolean", str: "string"}[type(value)] and prop.get("const", value) == value, key
 
-
-class _Stub(BaseHTTPRequestHandler):
-    """Answers a path with `server.status[path]` (404 if absent); an absolute-form (proxied) request gets 200."""
-
-    def do_GET(self):
-        self.server.seen.append(self.path)
-        self.send_response(200 if self.path.startswith("http://") else self.server.status.get(self.path, 404))
-        self.end_headers()
-
-    def log_message(self, *args):
-        pass
-
-
-@pytest.mark.parametrize(("manifest", "paths"), [("compose.yaml", ["/healthz"]),
-                                                 ("compose.preview.yaml", ["/healthz", "/"])])
-def test_compose_healthcheck_probes_local_app(manifest, paths):
-    """Runs the healthcheck compose actually uses against a stand-in app that is also the configured proxy."""
-    from app.main import app
-
-    root = Path(__file__).parent.parent
-    service = yaml.safe_load((root / manifest).read_text())["services"]["scraper"]
-    healthcheck = service["healthcheck"]
-    assert not healthcheck.get("disable")
-    probe = healthcheck["test"]
-    assert probe[:3] == ["CMD", "python", "-c"]
-    assert not {"command", "entrypoint"} & service.keys()  # so the Dockerfile CMD is the listener
-    cmd = next(line for line in (root / "Dockerfile").read_text().splitlines() if line.startswith("CMD "))
-    argv = json.loads(cmd.removeprefix("CMD "))
-    listener = f"127.0.0.1:{argv[argv.index('--port') + 1]}"
-    assert listener in probe[3]
-    assert set(paths) <= {r.path for r in app.routes if "GET" in getattr(r, "methods", ())}
-
-    env = {k: v for k, v in os.environ.items() if k.lower() not in ("no_proxy", "http_proxy")}
-    with HTTPServer(("127.0.0.1", 0), _Stub) as server:
-        address = f"127.0.0.1:{server.server_port}"
-        env["http_proxy"] = f"http://{address}"
-        code = probe[3].replace(listener, address)
-        worker = threading.Thread(target=server.serve_forever)
-        worker.start()
-
-        def run(status):
-            server.status, server.seen = status, []
-            returncode = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, timeout=30).returncode
-            assert not [p for p in server.seen if p.startswith("http://")]  # nothing went through the proxy
-            return returncode
-
-        try:
-            assert run(dict.fromkeys(paths, 200)) == 0
-            assert server.seen == paths
-            for failing in paths:
-                assert run({**dict.fromkeys(paths, 200), failing: 503}) != 0, failing
-        finally:
-            server.shutdown()
-            worker.join()

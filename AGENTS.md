@@ -11,8 +11,7 @@ rules and the data.
 
 - Setup: `uv sync --frozen`
 - Full suite: `uv run pytest -q`. Offline, on fixtures under `tests/fixtures`; needs no
-  browser, external network or `.env`, and takes seconds. The compose healthcheck tests
-  bind `127.0.0.1` sockets, so a sandbox must allow local loopback.
+  browser, network or `.env`, and takes seconds.
 - One test: `uv run pytest tests/test_x.py::test_name -q`
 
 ## Start the web UI for a manual check
