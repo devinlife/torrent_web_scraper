@@ -1,5 +1,5 @@
 import asyncio
-import sqlite3
+import inspect
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -169,30 +169,40 @@ def test_older_board_pages_are_crawled(tmp_path):
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
-def test_run_once_prunes_old_runs_unless_dry_run(tmp_path, dry_run):
+def test_run_once_prunes_old_runs_unless_dry_run(tmp_path, monkeypatch, dry_run):
+    real, kept = db.prune_runs, []
+
+    def spy(*args, **kwargs):
+        kept.append(inspect.signature(real).bind(*args, **kwargs).arguments.get("keep"))
+        return real(*args, **kwargs)
+    monkeypatch.setattr(db, "prune_runs", spy)
     conn = db.connect(tmp_path / "app.db")
     month_ago = (datetime.now() - timedelta(days=31)).isoformat(timespec="seconds")
     old = [db.create_run(conn) for _ in range(2)]
     conn.execute("UPDATE runs SET started=?, status='ok'", (month_ago,))
-    run = db.get_run(conn, asyncio.run(run_once(conn, FakeBrowser(), dry_run=dry_run, add_magnet=lambda m: "added")))
+    recent = db.create_run(conn)
+    conn.execute("UPDATE runs SET started=?, status='ok' WHERE id=?",
+                 ((datetime.now() - timedelta(days=15)).isoformat(timespec="seconds"), recent))
+    rid = asyncio.run(run_once(conn, FakeBrowser(), dry_run=dry_run, add_magnet=lambda m: "added"))
+    run = db.get_run(conn, rid)
     assert run is not None and "done:" in run["log"]
     assert all((db.get_run(conn, i) is None) is not dry_run for i in old)
+    assert db.get_run(conn, recent) is not None
     assert ("pruned 2 runs older than 30 days" in run["log"]) is not dry_run
+    assert kept == ([] if dry_run else [rid])
 
 
-def test_run_once_finishes_when_prune_fails(tmp_path, monkeypatch):
-    kept = []
-
-    def fail(conn, keep=None):
-        kept.append(keep)
-        raise sqlite3.OperationalError("disk I/O error injected")
-    monkeypatch.setattr(db, "prune_runs", fail)
+def test_run_once_finishes_when_prune_fails(tmp_path):
     conn = db.connect(tmp_path / "app.db")
     db.update_site(conn, 1, boards=["/v-4-16"])
     db.update_site(conn, 2, enabled=False)
     db.update_site(conn, 3, enabled=False)
-    rid = asyncio.run(run_once(conn, FakeBrowser(), add_magnet=lambda m: "added"))
-    run = db.get_run(conn, rid)
-    assert kept == [rid]
+    old = db.create_run(conn)
+    conn.execute("UPDATE runs SET started=?, status='ok' WHERE id=?",
+                 ((datetime.now() - timedelta(days=31)).isoformat(timespec="seconds"), old))
+    conn.execute("CREATE TEMP TRIGGER fail_prune BEFORE DELETE ON runs "
+                 "BEGIN SELECT RAISE(ABORT, 'disk I/O error injected'); END")
+    run = db.get_run(conn, asyncio.run(run_once(conn, FakeBrowser(), add_magnet=lambda m: "added")))
     assert (run["status"], run["added"]) == ("ok", 1)
     assert "disk I/O error injected" in run["log"]
+    assert db.get_run(conn, old) is not None
