@@ -19,6 +19,7 @@ package = false
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",
+    "pyyaml>=6.0.3",
 ]
 
 [tool.pytest.ini_options]

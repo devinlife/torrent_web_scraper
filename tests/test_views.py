@@ -1,4 +1,15 @@
+import json
+import os
+import subprocess
+import sys
+import threading
+from collections import defaultdict
 from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+import yaml
 
 from app.views import ago, dt, dur, logmark, templates
 
@@ -44,6 +55,7 @@ def test_logmark():
 
 def test_sites_page_url_changes(tmp_path):
     import asyncio
+    import json
     from types import SimpleNamespace
     from unittest import mock
 
@@ -83,6 +95,8 @@ def test_healthz(tmp_path, monkeypatch):
     db.finish_run(conn, new, "error", 0, 0, "site down")  # a failed crawl is not a failed container
     db.finish_run(conn, old, "ok", 1, 1, "")
     conn.execute("UPDATE runs SET started=? WHERE id=?", ("2026-12-01T10:00:00", new))
+    # the probe polls forever: the run log must stay out of the row it reads
+    assert db.latest_run(conn) == {"id": new, "status": "error", "started": "2026-12-01T10:00:00"}
     statements = []
     conn.set_trace_callback(statements.append)
     res = client.get("/healthz")
@@ -96,20 +110,66 @@ def test_healthz(tmp_path, monkeypatch):
     res = client.get("/healthz")
     assert res.status_code == 503
     assert res.json() == {"ok": False, "env": "preview", "db": "error"}  # no path or error text leaks
-    assert "503" in client.get("/openapi.json").json()["paths"]["/healthz"]["get"]["responses"]
+    route = next(r for r in app.routes if getattr(r, "path", None) == "/healthz")
+    route.responses[503]["model"].model_validate(res.json())  # the declared 503 schema matches what is sent
 
 
-def test_compose_healthchecks_target_healthz():
-    import re
-    from pathlib import Path
+class _Stub(BaseHTTPRequestHandler):
+    """Answers each path with `server.status[path]` (404 if absent) and records it in `server.seen`."""
 
+    def do_GET(self):
+        self.server.seen.append(self.path)
+        self.send_response(self.server.status.get(self.path, 404))
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def stub_server():
+    servers = []
+
+    def start(status):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _Stub)
+        server.status, server.seen = status, []
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        servers.append(server)
+        return server
+
+    yield start
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize(("manifest", "paths"), [("compose.yaml", ["/healthz"]),
+                                                 ("compose.preview.yaml", ["/healthz", "/"])])
+def test_compose_healthcheck_probes_local_app(manifest, paths, stub_server):
+    """Runs the healthcheck compose actually uses against a stand-in app, behind a proxy that always says 200."""
     from app.main import app
 
     root = Path(__file__).parent.parent
-    port = re.search(r'"--port", "(\d+)"', (root / "Dockerfile").read_text())[1]
-    routes = {r.path for r in app.routes if "GET" in getattr(r, "methods", ())}
-    for name in ("compose.yaml", "compose.preview.yaml"):
-        probe = re.search(r"healthcheck:.*\n\s+test: (.+)", (root / name).read_text())[1]
-        target = re.search(r"http://127\.0\.0\.1:(\d+)(/[^']*)", probe)
-        assert (target[1], target[2]) == (port, "/healthz"), name
-        assert target[2] in routes
+    probe = yaml.safe_load((root / manifest).read_text())["services"]["scraper"]["healthcheck"]["test"]
+    assert probe[:3] == ["CMD", "python", "-c"]
+    cmd = next(line for line in (root / "Dockerfile").read_text().splitlines() if line.startswith("CMD "))
+    argv = json.loads(cmd.removeprefix("CMD "))
+    listener = f"127.0.0.1:{argv[argv.index('--port') + 1]}"
+    assert listener in probe[3]
+    assert set(paths) <= {r.path for r in app.routes if "GET" in getattr(r, "methods", ())}
+
+    proxy = stub_server({})
+    proxy.status = defaultdict(lambda: 200)
+    env = {k: v for k, v in os.environ.items() if k.lower() not in ("no_proxy", "http_proxy")}
+    env["http_proxy"] = f"http://127.0.0.1:{proxy.server_port}"
+
+    def run(status):
+        local = stub_server(status)
+        code = probe[3].replace(listener, f"127.0.0.1:{local.server_port}")
+        return subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, timeout=30).returncode, local.seen
+
+    assert run(dict.fromkeys(paths, 200)) == (0, paths)
+    for failing in paths:
+        returncode, _ = run({**dict.fromkeys(paths, 200), failing: 503})
+        assert returncode != 0, failing
+    assert proxy.seen == []
