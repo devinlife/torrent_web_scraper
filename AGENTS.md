@@ -46,7 +46,8 @@ the per-worktree preview environment instead: `./server.sh preview up`, `url`, t
   `DATA_DIR` at a temporary directory.
 - Tests never reach the live torrent sites, the Pi's Transmission or Claude. Use the
   fixtures and monkeypatch the boundary, as `tests/test_scheduler.py` does.
-- No secrets in commits. `.env` is gitignored; `.env.example` holds empty values only.
+- No secrets in commits. `.env` is gitignored; `.env.example` holds no secret
+  values, only empty keys and non-secret example defaults.
 - UI text is Korean. New screens, messages and buttons follow the existing wording.
 - Commit messages follow the log: `type(scope): 한국어 요약`, such as
   `fix(web): …`, `feat(app): …`, `docs: …`.
