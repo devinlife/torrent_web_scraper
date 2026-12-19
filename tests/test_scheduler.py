@@ -131,7 +131,8 @@ def test_failed_later_board_is_partial(tmp_path):
     assert db.get_site(conn, 1)["last_ok_at"]
 
 
-def test_interval_min_5(tmp_path):
+def test_interval_min_5(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DRY_RUN", False)
     conn = db.connect(tmp_path / "app.db")
     s = Scheduler(conn, None)
     with pytest.raises(ValueError):
@@ -221,3 +222,26 @@ def test_run_once_finishes_when_sqlite_rejects_runs_prune(tmp_path):
     assert "disk I/O error injected" in run["log"]
     assert "pruned 0 runs" not in run["log"]
     assert db.get_run(conn, old) is not None
+
+
+def test_dry_run_scheduler_waits_for_trigger(monkeypatch):
+    calls = []
+
+    async def fake_run(conn, browser, *, dry_run):
+        calls.append(dry_run)
+
+    monkeypatch.setattr("app.scheduler.run_once", fake_run)
+
+    async def check():
+        scheduler = Scheduler(None, None)
+        scheduler.start()
+        try:
+            await asyncio.sleep(0)
+            assert not calls and scheduler.next_run_at is None
+            assert scheduler.trigger_now()
+            await asyncio.sleep(0)
+            assert calls == [True]
+        finally:
+            await scheduler.stop()
+
+    asyncio.run(check())

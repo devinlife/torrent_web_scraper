@@ -4,7 +4,7 @@
 {% block head %}<meta http-equiv="refresh" content="{{ 10 if running else 60 }}; url=/">{% endblock %}
 {% block content %}
 <div class="hd">
-  <h1>대시보드</h1><span>{{ interval_min }}분마다 자동으로 확인합니다</span>
+  <h1>대시보드</h1><span>{% if DRY_RUN %}수동으로만 실행합니다{% else %}{{ interval_min }}분마다 자동으로 확인합니다{% endif %}</span>
   {%- if TM_URL %}<span class="dim">·</span><span>Transmission {{ TM_HOST }}{% if TM_USER %}({{ TM_USER }}){% endif %}</span>{% endif %}
   <span class="rt"><form method="post" action="/run-now"><button class="btn rev">지금 실행</button></form></span>
 </div>
@@ -28,14 +28,16 @@
     {% else %}
     <div><dt>마지막</dt><dd>지금 실행을 누르면 바로 확인합니다.</dd></div>
     {% endif %}
-    <div><dt>다음</dt><dd>{% if running %}{{ tag("running") }}{% elif due %}곧 실행{% else %}{{ next_run_at|dt }} <span class="dim">· {{ next_run_at|ago }}</span>{% endif %}</dd></div>
+    <div><dt>다음</dt><dd>{% if running %}{{ tag("running") }}{% elif DRY_RUN %}수동 실행{% elif due %}곧 실행{% else %}{{ next_run_at|dt }} <span class="dim">· {{ next_run_at|ago }}</span>{% endif %}</dd></div>
   </dl>
+  {% if not DRY_RUN %}
   <form class="fl" method="post" action="/settings/interval">
     <label class="lb" for="interval">주기</label>
     <input class="in" id="interval" type="number" name="minutes" min="5" max="1440" required value="{{ interval_min }}">
     <span>분</span>
     <button class="btn">저장</button>
   </form>
+  {% endif %}
 {% endcall %}
 
 {% set done = runs|rejectattr("status", "eq", "running")|list %}
@@ -70,7 +72,7 @@
       <td class="num">{{ r.matched }}</td><td class="num{{ ' g' if r.added }}">{{ r.added }}</td></tr>
     {% endfor %}</tbody>
   </table></div>
-  {% else %}{{ empty("아직 실행 기록이 없습니다", "지금 실행을 누르거나 다음 실행을 기다리세요.") }}{% endif %}
+  {% else %}{{ empty("아직 실행 기록이 없습니다", "지금 실행을 눌러 확인하세요.") }}{% endif %}
 {% endcall %}
 
 {% call box("다운로드 · " ~ downloads|length) %}

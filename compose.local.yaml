@@ -1,0 +1,16 @@
+# local: http://127.0.0.1:${LOCAL_PORT} (default 8180), data in ./data/local, every crawl is a dry run, ./app reloads on save.
+# Control with ./server.sh local ...
+name: torrent_web_scraper-local
+services:
+  scraper:
+    build: .
+    restart: "no"
+    image: torrent-web-scraper:local
+    ports:
+      - "127.0.0.1:${LOCAL_PORT:-8180}:8080"
+    volumes:
+      - ./data/local:/data
+      - ./app:/app/app
+    environment:
+      APP_ENV: local
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--reload", "--reload-dir", "app"]

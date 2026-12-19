@@ -98,6 +98,8 @@ class Health(BaseModel):
     ok: Literal[True]
     env: str
     db: Literal["ok"]
+    version: str = config.RELEASE_TAG
+    revision: str = config.RELEASE_SHA
     last_run: LastRun | None
 
 

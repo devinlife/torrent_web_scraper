@@ -182,7 +182,7 @@ def test_healthz(tmp_path, monkeypatch):
 
     res = client.get("/healthz")
     assert res.status_code == 200
-    assert res.json() == {"ok": True, "env": "preview", "db": "ok", "last_run": None}
+    assert res.json() == {"ok": True, "env": "preview", "db": "ok", "version": "unversioned", "revision": "", "last_run": None}
 
     old, new = db.create_run(conn), db.create_run(conn)
     db.finish_run(conn, new, "error", 0, 0, "site down")  # a failed crawl is not a failed container
@@ -201,7 +201,7 @@ def test_healthz(tmp_path, monkeypatch):
     conn.set_trace_callback(None)
     assert len(statements) == 1  # the probe polls forever: one light query per request
     assert res.status_code == 200
-    assert res.json() == {"ok": True, "env": "preview", "db": "ok", "last_run": last_run}
+    assert res.json() == {"ok": True, "env": "preview", "db": "ok", "version": "unversioned", "revision": "", "last_run": last_run}
 
     conn.close()
     res = client.get("/healthz")

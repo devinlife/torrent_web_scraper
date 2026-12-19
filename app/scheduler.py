@@ -191,11 +191,18 @@ class Scheduler:
         # Waits are capped at 60 s and the wall clock re-checked: asyncio's monotonic clock
         # stops while the Mac sleeps, so one long wait would fire hours late.
         while True:
-            interval = max(5, int(db.get_setting(self.conn, "interval_min", "60")))  # older DBs may hold < 5
-            last = db.list_runs(self.conn, 1)
-            self.next_run_at = (datetime.fromisoformat(last[0]["started"]) + timedelta(minutes=interval)
-                                if last else datetime.now())
-            if self._now or datetime.now() >= self.next_run_at:
+            if config.DRY_RUN:
+                # No automatic network traffic in local or preview.
+                if not self._now:
+                    self._wake.clear()
+                    await self._wake.wait()
+                    continue
+            else:
+                interval = max(5, int(db.get_setting(self.conn, "interval_min", "60")))  # older DBs may hold < 5
+                last = db.list_runs(self.conn, 1)
+                self.next_run_at = (datetime.fromisoformat(last[0]["started"]) + timedelta(minutes=interval)
+                                    if last else datetime.now())
+            if self._now or (self.next_run_at and datetime.now() >= self.next_run_at):
                 self._now = False
                 try:
                     await self._run()

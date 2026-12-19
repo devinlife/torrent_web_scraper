@@ -85,3 +85,13 @@ def test_transient_verdict_has_label():
     from app.views import LABEL
     assert set(doctor.SCHEMA["properties"]["verdict"]["enum"]) <= set(LABEL)
     assert LABEL["transient"] == "일시 장애"
+
+
+def test_disabled_doctor_refuses_request_before_creating_report(monkeypatch):
+    import asyncio
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(doctor.config, "DOCTOR_ENABLED", False)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(doctor.start_doctor(None, 1))
+    assert exc.value.status_code == 403

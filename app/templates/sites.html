@@ -4,6 +4,7 @@
 {% block content %}
 <div class="hd">
   <h1>사이트</h1><span>켜진 {{ sites|selectattr("enabled")|list|length }}곳</span><span class="dim">최근 성공이 {{ 3 * interval_min|int }}분 넘게 없으면 경고합니다</span>
+  {% if DOCTOR_ENABLED %}
   <form class="rt" method="post" action="/settings/doctor-model">
     <label class="lb" for="model">진단 모델</label>
     <select class="in" id="model" name="model">{% for m in ["sonnet", "opus"] %}
@@ -11,6 +12,7 @@
     </select>
     <button class="btn">저장</button>
   </form>
+  {% else %}<span class="rt dim">진단 비활성화</span>{% endif %}
 </div>
 {{ flash(error=error, msg=msg) }}
 
@@ -44,9 +46,11 @@
       <input type="hidden" name="enabled" value="{{ 0 if s.enabled else 1 }}">
       <button class="chk" role="switch" aria-checked="{{ 'true' if s.enabled else 'false' }}" aria-label="{{ s.name }} 사용">사용</button>
     </form>
+    {% if DOCTOR_ENABLED %}
     <form method="post" action="/sites/{{ s.id }}/doctor">
       <button class="btn{{ ' ya' if stale }}" title="{{ doctor_model }}으로 진단"{% if busy %} disabled{% endif %}>진단 · 최대 $1</button>
     </form>
+    {% endif %}
     <details class="edit">
       <summary aria-label="{{ s.name }} 설정 수정"></summary>
       <form class="form" method="post" action="/sites/{{ s.id }}">

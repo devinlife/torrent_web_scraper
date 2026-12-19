@@ -1,0 +1,20 @@
+# prod: http://127.0.0.1:${PROD_PORT:-8080}, data in ./data/prod, adds magnets to Transmission. Control with ./server.sh prod ...
+name: torrent_web_scraper-prod
+services:
+  scraper:
+    image: torrent-web-scraper:${RELEASE_SHA:?release SHA required}
+    pull_policy: never
+    ports:
+      - "127.0.0.1:${PROD_PORT:-8080}:8080"
+    volumes:
+      - ./data/prod:/data
+    environment:
+      APP_ENV: prod
+      RELEASE_TAG: ${RELEASE_TAG:?release tag required}
+      RELEASE_SHA: ${RELEASE_SHA:?release SHA required}
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      TRANSMISSION_URL: ${TRANSMISSION_URL:?TRANSMISSION_URL is required}
+      TRANSMISSION_USER: ${TRANSMISSION_USER:?TRANSMISSION_USER is required}
+      TRANSMISSION_PASSWORD: ${TRANSMISSION_PASSWORD:?TRANSMISSION_PASSWORD is required}
+    restart: unless-stopped

@@ -16,3 +16,31 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
       - run: uv sync --frozen
       - run: uv run pytest -q
+
+  image:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the production image once
+        run: |
+          image="torrent-web-scraper:$GITHUB_SHA"
+          docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image" .
+          docker save -o image.tar "$image"
+          # The deployment host uses the classic Docker store (config digest).
+          config=$(tar -xOf image.tar manifest.json | jq -er '.[0].Config')
+          tar -xOf image.tar "$config" | sha256sum | awk '{print "sha256:" $1}' > image.id
+          gzip -1 image.tar
+        shell: bash
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: scraper-${{ github.sha }}
+          path: |
+            image.id
+            image.tar.gz
+          compression-level: 0
+          retention-days: 90
+          overwrite: true

@@ -15,7 +15,7 @@ from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, ResultError,
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from app import crawler, db
+from app import config, crawler, db
 from app.views import go, logmark, templates
 
 router = APIRouter()
@@ -282,6 +282,8 @@ async def run_doctor(conn, browser, report_id: int, site: dict, model: str) -> N
 # routes: async so every db call stays on the event-loop thread
 @router.post("/sites/{id}/doctor")
 async def start_doctor(request: Request, id: int, model: str | None = Form(None)):
+    if not config.DOCTOR_ENABLED:
+        raise HTTPException(403, "진단은 인증 정보가 설정된 운영 환경에서만 사용할 수 있습니다.")
     conn = request.app.state.db
     model = model or db.get_setting(conn, "doctor_model", "sonnet")
     if model not in db.MODELS:

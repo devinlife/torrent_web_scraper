@@ -1,0 +1,16 @@
+services:
+  scraper:
+    init: true
+    shm_size: 1gb
+    stop_grace_period: 30s
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.build_opener(u.ProxyHandler({})).open('http://127.0.0.1:8080/healthz', timeout=3)"]
+      interval: 1m
+      timeout: 5s
+      retries: 3
+      start_period: 60s
