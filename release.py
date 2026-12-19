@@ -1,5 +1,4 @@
 """Import a tested ARM64 image for the exact Git tag checked out in production."""
-import json
 from pathlib import Path
 import re
 import subprocess
@@ -40,13 +39,15 @@ def prepare(sha, download):
         return
     if not download:
         sys.exit("먼저 prod deploy 명령으로 이 태그의 CI 이미지를 설치하세요.")
-    runs = json.loads(output("gh", "run", "list", "--workflow", "ci.yml", "--branch", "main",
-                             "--event", "push", "--commit", sha, "--status", "success",
-                             "--json", "databaseId,headSha"))
-    if not runs or runs[0]["headSha"] != sha:
+    # Use plain text even when the host forces ANSI coloring of gh JSON output.
+    run = output("gh", "run", "list", "--workflow", "ci.yml", "--branch", "main",
+                 "--event", "push", "--commit", sha, "--status", "success",
+                 "--json", "databaseId,headSha", "--jq",
+                 '.[0] | [.databaseId, .headSha] | @tsv').split()
+    if len(run) != 2 or not run[0].isdigit() or run[1] != sha:
         sys.exit("해당 커밋의 성공한 main CI가 없습니다.")
     with TemporaryDirectory() as tmp:
-        subprocess.run(["gh", "run", "download", str(runs[0]["databaseId"]),
+        subprocess.run(["gh", "run", "download", run[0],
                         "--name", "scraper-" + sha, "--dir", tmp], check=True)
         expected = (Path(tmp) / "image.id").read_text().strip()
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", expected) or (
